@@ -1,0 +1,21 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY tajweed_service/requirements.txt /app/tajweed_service/requirements.txt
+RUN pip install -r /app/tajweed_service/requirements.txt
+
+# Model build paytida yuklanadi (git'da saqlanmaydi)
+COPY scripts/download_model.py /app/scripts/download_model.py
+RUN python /app/scripts/download_model.py --dest /app/tajweed_service/models
+
+COPY tajweed_service /app/tajweed_service
+COPY scripts /app/scripts
+
+RUN useradd --create-home --uid 10001 app
+USER app
+EXPOSE 8000
+CMD ["uvicorn", "tajweed_service.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

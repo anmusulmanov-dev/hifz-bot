@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Hifz bot
+.env
+tajweed_service/models/
+.ruff_cache/

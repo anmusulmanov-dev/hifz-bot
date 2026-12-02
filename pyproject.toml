@@ -1,0 +1,18 @@
+[project]
+name = "hifz-bot"
+version = "0.0.1"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["tajweed_service/models"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# Arabcha va o'zbekcha matnlar: "ambiguous unicode" ogohlantirishlari ma'nosiz
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: needs the tajweed model (runs inside the tajweed container)"]
