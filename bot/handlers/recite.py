@@ -11,20 +11,24 @@ import logging
 from html import escape
 from typing import Any
 
+import httpx
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from bot.config import RECITERS
 from bot.db import repo
 from bot.db.models import User
 from bot.handlers import flow
 from bot.i18n import t
 from bot.keyboards import inline as ikb
 from bot.keyboards.inline import Free, Info, Practice, Recite, Share, SurahPick
+from bot.services import audio, surah_audio
 from bot.services import recite as rc
 from bot.services import tajweed_client as tc
 from bot.services.formatting import pack
@@ -426,12 +430,9 @@ async def on_free_surah(cb: CallbackQuery, callback_data: SurahPick, quran: repo
     s = callback_data.surah
     await state.set_state(FreeState.ayah)
     await state.update_data(free_surah=s)
-    await cb.message.edit_text(
-        t(
-            "free.ayah_ask",
-            surah=escape(quran.surah_names.get(s, str(s))),  # type: ignore[union-attr]
-            count=quran.surah_counts.get(s, 0),
-        )
+    await cb.message.edit_text(  # type: ignore[union-attr]
+        t("free.ayah_ask", surah=escape(quran.surah_names.get(s, str(s))), count=quran.surah_counts.get(s, 0)),
+        reply_markup=ikb.surah_listen(s),
     )
 
 
@@ -457,7 +458,8 @@ async def on_free_ayah(
 async def show_free(
     bot: Bot, session: AsyncSession, quran: repo.QuranCache, chat_id: int, user: User, ayah_id: int
 ) -> None:
-    markup = ikb.free_card(ayah_id, ayah_id > 1, ayah_id < quran.index.last_id)
+    surah = quran.index.surah[quran.index.ids.index(ayah_id)] if quran.index.ids else None
+    markup = ikb.free_card(ayah_id, ayah_id > 1, ayah_id < quran.index.last_id, surah)
     await flow.send_ayah(bot, session, quran, chat_id, user, ayah_id, reply_markup=markup)
 
 
@@ -479,3 +481,61 @@ async def on_free_listen(
         return
     await cb.answer()
     await flow.send_audio(bot, session, cb.message.chat.id, user, callback_data.ayah)
+
+
+@router.callback_query(Free.filter(F.action == "surah"))
+async def on_full_surah(
+    cb: CallbackQuery, callback_data: Free, bot: Bot, session: AsyncSession, user: User | None, quran: repo.QuranCache
+) -> None:
+    """🎧 To'liq sura (mp3quran.net). Bir marta tayyorlanadi, keyin Telegram file_id keshidan."""
+    if user is None or cb.message is None:
+        return
+    surah = callback_data.ayah  # Free.ayah maydonida sura raqami
+    chat_id = cb.message.chat.id
+    name = quran.surah_names.get(surah, str(surah))
+    reciter = RECITERS.get(user.reciter, user.reciter)
+    caption = t("surah.caption", name=escape(name), reciter=escape(reciter))
+    key = f"surah:{user.reciter}:{surah}"
+    cached = await repo.cached_images(session, key)
+    if cached:
+        await cb.answer()
+        await bot.send_audio(chat_id, cached[0], caption=caption)
+        return
+    if user.id in _busy:
+        await cb.answer(t("recite.busy"), show_alert=True)
+        return
+    await cb.answer(t("surah.preparing_short"))
+    _busy.add(user.id)
+    status = await bot.send_message(chat_id, t("surah.preparing", name=escape(name)))
+    try:
+        await bot.send_chat_action(chat_id, ChatAction.UPLOAD_VOICE)
+        try:
+            src = await surah_audio.prepare(audio.client(), user.reciter, surah)
+            media: str | BufferedInputFile = src if isinstance(src, str) else BufferedInputFile(src, f"{surah:03d}.mp3")
+            try:
+                msg = await bot.send_audio(
+                    chat_id, media, caption=caption, title=name, performer=reciter, request_timeout=600
+                )
+            except TelegramBadRequest:
+                if not isinstance(src, str):
+                    raise
+                # Telegram havolani o'zi yuklay olmadi — o'zimiz yuklab yuboramiz
+                r = await audio.client().get(src, timeout=300)
+                r.raise_for_status()
+                msg = await bot.send_audio(
+                    chat_id,
+                    BufferedInputFile(r.content, f"{surah:03d}.mp3"),
+                    caption=caption,
+                    title=name,
+                    performer=reciter,
+                    request_timeout=600,
+                )
+        except (audio.AudioUnavailable, TelegramBadRequest, httpx.HTTPError) as e:
+            log.warning("full surah %s/%s failed: %s", user.reciter, surah, e)
+            await status.edit_text(t("surah.unavailable"))
+            return
+        if msg.audio:
+            await repo.save_image(session, f"{key}:0", msg.audio.file_id)
+        await status.delete()
+    finally:
+        _busy.discard(user.id)

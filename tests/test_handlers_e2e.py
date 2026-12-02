@@ -449,6 +449,7 @@ async def test_sura_browser(env):
         "🎙 Oʻqib tekshirish",
         "◀️ Oldingi",
         "Keyingi ▶️",
+        "🎧 Toʻliq surani eshitish",
     ]
     await press(bot, dp, button(fake, "Eshitish"))
     assert isinstance(fake.sent()[-1], SendAudio)
@@ -574,3 +575,30 @@ async def test_admin_stats_access(env, monkeypatch):
     await send_text(bot, dp, "/admin_stats")
     msg = texts(fake)[-1]
     assert "Admin statistika" in msg and "Foydalanuvchilar: 1" in msg and "Guruhlar: 0" in msg
+
+
+async def test_full_surah_audio_url_then_cache(env, monkeypatch):
+    from bot.services import surah_audio
+
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)
+    calls = []
+
+    async def fake_prepare(client, reciter, surah):
+        calls.append((reciter, surah))
+        return f"https://cdn.mp3quran.net/audio/x/{surah:03d}.mp3"
+
+    monkeypatch.setattr(surah_audio, "prepare", fake_prepare)
+    await send_text(bot, dp, "/sura")
+    await press(bot, dp, "sp:free:3:78")
+    from aiogram.methods import EditMessageText
+
+    edit = [r for r in fake.requests if isinstance(r, EditMessageText)][-1]
+    labels = {b.text: b.callback_data for row in edit.reply_markup.inline_keyboard for b in row}
+    await press(bot, dp, labels["🎧 Toʻliq surani eshitish"])
+    audio_req = fake.sent()[-1]
+    assert isinstance(audio_req, SendAudio) and audio_req.audio.endswith("/078.mp3")
+    assert "An-Naba" in audio_req.caption
+    await press(bot, dp, "fr:surah:78")  # ikkinchi marta — keshdan, prepare chaqirilmaydi
+    assert calls == [("Alafasy_128kbps", 78)]
+    assert fake.sent()[-1].audio.startswith("F")

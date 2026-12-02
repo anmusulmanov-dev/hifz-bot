@@ -283,7 +283,7 @@ def link_recite(first: int, last: int) -> InlineKeyboardMarkup:
     return kb([[(t("link.btn_recite"), Recite(action="start", ayah=first, mode="k", to=last).pack())]])
 
 
-def free_card(ayah_id: int, has_prev: bool, has_next: bool) -> InlineKeyboardMarkup:
+def free_card(ayah_id: int, has_prev: bool, has_next: bool, surah: int | None = None) -> InlineKeyboardMarkup:
     rows = [
         [
             (t("free.btn_listen"), Free(action="listen", ayah=ayah_id).pack()),
@@ -297,7 +297,13 @@ def free_card(ayah_id: int, has_prev: bool, has_next: bool) -> InlineKeyboardMar
         nav.append((t("free.btn_next"), Free(action="show", ayah=ayah_id + 1).pack()))
     if nav:
         rows.append(nav)
+    if surah:
+        rows.append([(t("surah.btn"), Free(action="surah", ayah=surah).pack())])
     return kb(rows)
+
+
+def surah_listen(surah: int) -> InlineKeyboardMarkup:
+    return kb([[(t("surah.btn"), Free(action="surah", ayah=surah).pack())]])
 
 
 # ── 3-bosqich ──

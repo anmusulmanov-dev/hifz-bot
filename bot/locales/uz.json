@@ -323,5 +323,10 @@
   "arabic.text": "🔤 Oddiy matn (nusxalash mumkin)",
   "arabic.image_short": "rasm (tajvid ranglari)",
   "arabic.text_short": "matn",
-  "review.card_img": "🔁 <b>Takror {i}/{n}</b> · {surah}, {ayah}\n\nRasmdagi boshlanishdan davomini yoddan ayting, keyin tekshiring."
+  "review.card_img": "🔁 <b>Takror {i}/{n}</b> · {surah}, {ayah}\n\nRasmdagi boshlanishdan davomini yoddan ayting, keyin tekshiring.",
+  "surah.btn": "🎧 Toʻliq surani eshitish",
+  "surah.caption": "🎧 {name} — {reciter}",
+  "surah.preparing": "⏳ «{name}» surasi tayyorlanmoqda… Katta suralar birinchi marta 1–2 daqiqa olishi mumkin, keyin darhol keladi.",
+  "surah.preparing_short": "⏳ Tayyorlanmoqda…",
+  "surah.unavailable": "🔇 Toʻliq sura audiosini hozir olib boʻlmadi. Birozdan soʻng qayta urinib koʻring."
 }
