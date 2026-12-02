@@ -47,6 +47,10 @@ class FakeBot:
         self.sent.append(("text", text))
         return SimpleNamespace(message_id=self._next())
 
+    async def send_photo(self, chat_id: int, photo: Any, **kw: Any) -> SimpleNamespace:
+        self.sent.append(("text", kw.get("caption") or ""))
+        return SimpleNamespace(photo=[SimpleNamespace(file_id=f"photo{self._next()}")])
+
     async def send_audio(self, chat_id: int, audio_: Any, **kw: Any) -> SimpleNamespace:
         self.sent.append(("audio", kw.get("caption")))
         return SimpleNamespace(audio=SimpleNamespace(file_id=f"file{self._next()}"))
@@ -141,7 +145,7 @@ async def test_day1_learn_then_day2_reminder_and_reviews(db, monkeypatch):
         await flow.advance(bot, s, quran, state, 100, user)
         for expected_id in (1, 2, 3):
             # oxirgi yuborilgan karta — kutilgan oyat (78:1, 78:2, 78:3)
-            assert any(f"78:{expected_id}" in x for x in bot.texts()[-3:])
+            assert any(f"An-Naba, {expected_id}<" in x for x in bot.texts()[-3:])
             assert await repo.mark_learned(s, quran, user, expected_id, repo.local_today(user))
             await flow.remember_learned(state, user, expected_id)
             await s.flush()
@@ -175,7 +179,7 @@ async def test_day1_learn_then_day2_reminder_and_reviews(db, monkeypatch):
             await s.flush()
             await flow.advance(bot3, s, quran, state, 100, user)
         # takrorlardan keyin yangi dars: 78:4
-        assert any("78:4" in x for x in bot3.texts()[-2:])
+        assert any("An-Naba, 4<" in x for x in bot3.texts()[-2:])
         await s.commit()
 
 

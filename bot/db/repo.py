@@ -17,6 +17,7 @@ from bot.db.models import (
     Group,
     GroupMember,
     GroupTask,
+    ImageCache,
     RecitationAttempt,
     Surah,
     User,
@@ -125,6 +126,8 @@ async def ayah_view(session: AsyncSession, quran: QuranCache, user: User, ayah_i
         page=a.page,
         translation=translation,
         transliteration=a.transliteration if user.show_transliteration else None,
+        text_tajweed=a.text_tajweed,
+        as_image=user.arabic_mode != "text",
     )
 
 
@@ -509,3 +512,27 @@ async def admin_stats(session: AsyncSession, today: dt.date) -> AdminStats:
         recitations_total=await count(select(func.count()).select_from(RecitationAttempt)),
         groups=await count(select(func.count()).select_from(Group)),
     )
+
+
+# ── Rasm keshi ──
+
+
+async def cached_images(session: AsyncSession, prefix: str) -> list[str]:
+    """prefix:0, prefix:1, ... ketma-ket saqlangan file_id lar."""
+    rows = (
+        await session.execute(select(ImageCache.key, ImageCache.tg_file_id).where(ImageCache.key.like(f"{prefix}:%")))
+    ).all()
+    by_page = {}
+    for key, fid in rows:
+        tail = key.rsplit(":", 1)[-1]
+        if tail.isdigit():
+            by_page[int(tail)] = fid
+    out = []
+    while len(out) in by_page:
+        out.append(by_page[len(out)])
+    return out
+
+
+async def save_image(session: AsyncSession, key: str, file_id: str) -> None:
+    stmt = insert(ImageCache).values(key=key, tg_file_id=file_id)
+    await session.execute(stmt.on_conflict_do_update(index_elements=[ImageCache.key], set_={"tg_file_id": file_id}))

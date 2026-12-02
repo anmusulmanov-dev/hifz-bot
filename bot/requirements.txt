@@ -7,5 +7,9 @@ APScheduler==3.11.0
 pydantic-settings==2.16.3
 httpx==0.28.1
 tzdata==2024.2
+# oyatni tajvid ranglari bilan rasm qilib chizish
+uharfbuzz==0.57.0
+freetype-py==2.5.1
+Pillow==13.0.0
 # faqat import skripti uchun (transliteratsiya fonetik skriptdan yasaladi)
 quran-transcript==0.7.1

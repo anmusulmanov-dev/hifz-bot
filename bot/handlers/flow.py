@@ -6,7 +6,10 @@ FSM (Redis) da faqat bugungi kun uchun: o'tkazib yuborilgan oyatlar va bugun yod
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from html import escape
+from typing import Any
 
 from aiogram import Bot
 from aiogram.enums import ChatAction
@@ -19,8 +22,8 @@ from bot.db import repo
 from bot.db.models import User
 from bot.i18n import t
 from bot.keyboards import inline as ikb
-from bot.services import audio, formatting
-from bot.services.lesson import day_plan
+from bot.services import audio, formatting, render
+from bot.services.lesson import day_plan, hint_words
 
 log = logging.getLogger(__name__)
 
@@ -94,12 +97,71 @@ async def send_audio(
     return True
 
 
+CAPTION_LIMIT = 1024
+
+
+async def _images(bot: Bot, session: AsyncSession, chat_id: int, key: str, make: Any) -> list[str | bytes]:
+    """Keshdagi file_id lar yoki yangi chizilgan PNG lar (make() → list[bytes], alohida oqimda)."""
+    cached = await repo.cached_images(session, key)
+    if cached:
+        return list(cached)
+    await bot.send_chat_action(chat_id, ChatAction.UPLOAD_PHOTO)
+    return list(await asyncio.to_thread(make))
+
+
+async def _send_photos(
+    bot: Bot,
+    session: AsyncSession,
+    chat_id: int,
+    key: str,
+    photos: list[str | bytes],
+    caption: str | None,
+    reply_markup: InlineKeyboardMarkup | None,
+) -> None:
+    for i, ph in enumerate(photos):
+        last = i == len(photos) - 1
+        media = ph if isinstance(ph, str) else BufferedInputFile(ph, f"{key.replace(':', '_')}_{i}.png")
+        msg = await bot.send_photo(
+            chat_id, media, caption=caption if i == 0 else None, reply_markup=reply_markup if last else None
+        )
+        if isinstance(ph, bytes) and msg.photo:
+            await repo.save_image(session, f"{key}:{i}", msg.photo[-1].file_id)
+
+
+async def send_ayah(
+    bot: Bot,
+    session: AsyncSession,
+    quran: repo.QuranCache,
+    chat_id: int,
+    user: User,
+    ayah_id: int,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    """Oyat kartasi. Rasm rejimida arabcha matn katta, tajvid ranglari bilan chiziladi; sarlavha, transliteratsiya
+    va tarjima rasm izohida (sig'masa — alohida xabarda). Matn rejimida — oddiy matn."""
+    view = await repo.ayah_view(session, quran, user, ayah_id)
+    if not view.as_image:
+        texts = formatting.ayah_card(view)
+        for k, text in enumerate(texts):
+            await bot.send_message(chat_id, text, reply_markup=reply_markup if k == len(texts) - 1 else None)
+        return
+    markup = view.text_tajweed or view.text_uthmani
+    photos = await _images(bot, session, chat_id, f"ayah:{ayah_id}:c", lambda: render.render(markup, view.ayah_number))
+    head = formatting.header(view)
+    caption = "\n\n".join([head, *formatting.extras(view)])
+    if len(caption) <= CAPTION_LIMIT:
+        await _send_photos(bot, session, chat_id, f"ayah:{ayah_id}:c", photos, caption, reply_markup)
+        return
+    await _send_photos(bot, session, chat_id, f"ayah:{ayah_id}:c", photos, head, None)
+    texts = formatting.pack(formatting.extras(view))
+    for k, text in enumerate(texts):
+        await bot.send_message(chat_id, text, reply_markup=reply_markup if k == len(texts) - 1 else None)
+
+
 async def send_new_card(
     bot: Bot, session: AsyncSession, quran: repo.QuranCache, chat_id: int, user: User, ayah_id: int
 ) -> None:
-    view = await repo.ayah_view(session, quran, user, ayah_id)
-    for text in formatting.ayah_card(view):
-        await bot.send_message(chat_id, text)
+    await send_ayah(bot, session, quran, chat_id, user, ayah_id)
     await send_audio(bot, session, chat_id, user, ayah_id, reply_markup=ikb.new_card(ayah_id, user.repeat_count))
 
 
@@ -107,7 +169,13 @@ async def send_review_card(
     bot: Bot, session: AsyncSession, quran: repo.QuranCache, chat_id: int, user: User, ayah_id: int, i: int, n: int
 ) -> None:
     view = await repo.ayah_view(session, quran, user, ayah_id)
-    await bot.send_message(chat_id, formatting.review_card(view, i, n), reply_markup=ikb.review_hidden(ayah_id))
+    if not view.as_image or len(view.words) <= 1:
+        await bot.send_message(chat_id, formatting.review_card(view, i, n), reply_markup=ikb.review_hidden(ayah_id))
+        return
+    hint = hint_words(view.words) + " …"
+    photos = await _images(bot, session, chat_id, f"hint:{ayah_id}", lambda: render.render(hint, colored=False))
+    caption = t("review.card_img", i=i, n=n, surah=escape(view.surah_name), ayah=view.ayah_number)
+    await _send_photos(bot, session, chat_id, f"hint:{ayah_id}", photos, caption, ikb.review_hidden(ayah_id))
 
 
 async def advance(

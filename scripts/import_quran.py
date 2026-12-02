@@ -98,6 +98,15 @@ def fetch_translation(client: httpx.Client, tid: int, latin: bool) -> dict[str, 
     return out
 
 
+def fetch_tajweed(client: httpx.Client) -> dict[str, str]:
+    """quran.com text_uthmani_tajweed: tajvid qoidalari <tajweed class=...> bilan belgilangan (rasm uchun)."""
+    data = quran_com(client, "/quran/verses/uthmani_tajweed")
+    out = {x["verse_key"]: x["text_uthmani_tajweed"] for x in data["verses"]}
+    if len(out) != TOTAL:
+        raise RuntimeError(f"tajweed text: {len(out)} verses")
+    return out
+
+
 def phonetic_factory() -> Callable[[int, int], str] | None:
     try:
         from quran_transcript import Aya, MoshafAttributes, quran_phonetizer
@@ -121,6 +130,7 @@ def build_rows(
     tr_latn: dict[str, str],
     tr_cyrl: dict[str, str],
     phonetic: Callable[[int, int], str] | None,
+    tajweed: dict[str, str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     if len(uthmani) != TOTAL or len(simple) != TOTAL:
         raise RuntimeError(f"tanzil: {len(uthmani)} / {len(simple)} ayahs")
@@ -158,6 +168,7 @@ def build_rows(
                 "translation_uz_latn": tr_latn.get(key),
                 "translation_uz_cyrl": tr_cyrl.get(key),
                 "transliteration": translit,
+                "text_tajweed": (tajweed or {}).get(key),
                 "juz": qt.locate(meta.juz_starts, u.surah, u.ayah),
                 "hizb": (qt.locate(meta.quarter_starts, u.surah, u.ayah) - 1) // 4 + 1,
                 "page": qt.locate(meta.page_starts, u.surah, u.ayah),
@@ -189,11 +200,34 @@ async def save(surahs: list[dict], ayahs: list[dict]) -> None:
     await engine.dispose()
 
 
+async def save_tajweed(tajweed: dict[str, str]) -> None:
+    from sqlalchemy import select, update
+
+    engine = make_engine(get_settings().database_url)
+    sm = make_sessionmaker(engine)
+    async with sm() as session:
+        rows = (await session.execute(select(Ayah.id, Ayah.surah_id, Ayah.ayah_number))).all()
+        if len(rows) != TOTAL:
+            raise RuntimeError("run the full import first")
+        for r in rows:
+            text = tajweed.get(f"{r.surah_id}:{r.ayah_number}")
+            await session.execute(update(Ayah).where(Ayah.id == r.id).values(text_tajweed=text))
+        await session.commit()
+    await engine.dispose()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--no-translit", action="store_true", help="transliteratsiyani hisoblamaslik (tezroq)")
+    ap.add_argument("--only-tajweed", action="store_true", help="faqat tajvid matnini yangilash (bir necha soniya)")
     a = ap.parse_args()
     logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(message)s")
+    if a.only_tajweed:
+        with httpx.Client(timeout=60, headers={"User-Agent": "hifz-bot-import"}, follow_redirects=True) as c:
+            tajweed = fetch_tajweed(c)
+        asyncio.run(save_tajweed(tajweed))
+        log.info("done: tajweed text for %d ayahs", len(tajweed))
+        return
 
     with httpx.Client(timeout=60, headers={"User-Agent": "hifz-bot-import"}, follow_redirects=True) as c:
         log.info("Tanzil...")
@@ -208,11 +242,13 @@ def main() -> None:
         )
         tr_latn = fetch_translation(c, latn["id"], latin=True)
         tr_cyrl = fetch_translation(c, cyrl["id"], latin=False)
+        log.info("quran.com tajweed text...")
+        tajweed = fetch_tajweed(c)
 
     phonetic = None if a.no_translit else phonetic_factory()
     log.info("building rows (transliteration: %s)...", "yes" if phonetic else "no")
     t0 = time.time()
-    surahs, ayahs = build_rows(uthmani, simple, meta, tr_latn, tr_cyrl, phonetic)
+    surahs, ayahs = build_rows(uthmani, simple, meta, tr_latn, tr_cyrl, phonetic, tajweed)
     log.info(
         "built %d ayahs in %.0fs, %d with parts", len(ayahs), time.time() - t0, sum(1 for x in ayahs if x["parts"])
     )

@@ -28,9 +28,10 @@ from aiogram.methods import (
     GetMe,
     SendAudio,
     SendMessage,
+    SendPhoto,
     TelegramMethod,
 )
-from aiogram.types import Audio, CallbackQuery, Chat, File, Message, Update, User, Voice
+from aiogram.types import Audio, CallbackQuery, Chat, File, Message, PhotoSize, Update, User, Voice
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -75,6 +76,15 @@ class FakeSession(BaseSession):
                 audio=Audio(file_id=f"F{self._id}", file_unique_id=f"U{self._id}", duration=5),
                 reply_markup=method.reply_markup,
             ).as_(bot)
+        if isinstance(method, SendPhoto):
+            return Message(
+                message_id=self._id,
+                date=now,
+                chat=CHAT,
+                caption=method.caption,
+                photo=[PhotoSize(file_id=f"P{self._id}", file_unique_id=f"PU{self._id}", width=1080, height=200)],
+                reply_markup=method.reply_markup,
+            ).as_(bot)
         if isinstance(method, GetMe):
             return User(id=1, is_bot=True, first_name="hifz", username="hifzuzbot")
         if isinstance(method, GetFile):
@@ -89,7 +99,7 @@ class FakeSession(BaseSession):
 
     # ── yordamchilar ──
     def sent(self) -> list[TelegramMethod[Any]]:
-        return [r for r in self.requests if isinstance(r, SendMessage | SendAudio)]
+        return [r for r in self.requests if isinstance(r, SendMessage | SendAudio | SendPhoto)]
 
     def last_markup_buttons(self) -> list[tuple[str, str]]:
         for r in reversed(self.sent()):

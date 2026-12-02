@@ -116,6 +116,7 @@
     "• Qori: {reciter}",
     "• Eslatma: {time} ({tz})",
     "• Tarjima: {translation}",
+    "• Arabcha matn: {arabic}",
     "• Transliteratsiya: {translit}",
     "• Takror audiosi: ×{repeat}",
     "• Kunlik takror limiti: {limit}",
@@ -158,6 +159,10 @@
     "<b>Qanday ishlaydi:</b> yangi oyatni eshitib, takror audiosi bilan yodlang va «✅ Yodladim» bosing. Bot uni ertaga, keyin 3, 7 kundan soʻng va hokazo oraliqlarda takrorlatadi. Takrorda oyat boshi koʻrsatiladi — davomini yoddan ayting va oʻzingizni baholang.",
     "",
     "<b>Ovozli tekshiruv:</b> 🎙 tugmasini bosing va oyatni ovozli xabar qilib yuboring. Bot soʻzma-soʻz koʻrsatadi: ✅ toʻgʻri · ⚠️ ehtimoliy tajvid xatosi · ❌ aniq xato yoki tushib qolgan soʻz. Takrorda natija avtomatik baho boʻladi.",
+    "",
+    "<b>Tajvid ranglari</b> (rasmda):",
+    "{legend}",
+    "Ranglar manbasi: quran.com tajvid belgilari. Oddiy matnga /sozlamalar → 🖼 Arabcha matn.",
     "",
     "{disclaimer}",
     "",
@@ -311,5 +316,12 @@
   ],
   "admin.service_ok": "✅ ishlayapti",
   "admin.service_down": "❌ javob bermayapti",
-  "group.delete_yes": "Ha, oʻchirish"
+  "group.delete_yes": "Ha, oʻchirish",
+  "settings.arabic": "🖼 Arabcha matn",
+  "settings.arabic_q": "Arabcha matn qanday koʻrsatilsin?",
+  "arabic.image": "🖼 Rasm — katta, tajvid ranglari bilan",
+  "arabic.text": "🔤 Oddiy matn (nusxalash mumkin)",
+  "arabic.image_short": "rasm (tajvid ranglari)",
+  "arabic.text_short": "matn",
+  "review.card_img": "🔁 <b>Takror {i}/{n}</b> · {surah}, {ayah}\n\nRasmdagi boshlanishdan davomini yoddan ayting, keyin tekshiring."
 }

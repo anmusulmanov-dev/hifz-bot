@@ -73,6 +73,16 @@ async def on_open(cb: CallbackQuery, callback_data: Setting, user: User | None) 
         await send(t("onb.tz_q", tz=user.timezone), reply_markup=ikb.timezones("set"))
     elif f == "translation":
         await send(t("onb.tr_q"), reply_markup=ikb.translations("set"))
+    elif f == "arabic":
+        await send(
+            t("settings.arabic_q"),
+            reply_markup=ikb.kb(
+                [
+                    [(t("arabic.image"), Setting(field="arabic", value="image").pack())],
+                    [(t("arabic.text"), Setting(field="arabic", value="text").pack())],
+                ]
+            ),
+        )
     elif f == "translit":
         await send(t("onb.translit_q"), reply_markup=ikb.yes_no("set", "translit"))
     elif f == "direction":
@@ -215,6 +225,14 @@ async def on_translit(cb: CallbackQuery, callback_data: Setting, user: User | No
     if user is None:
         return
     user.show_transliteration = callback_data.value == "1"
+    await _saved(cb, user, quran)
+
+
+@router.callback_query(Setting.filter(F.field == "arabic"))
+async def on_arabic(cb: CallbackQuery, callback_data: Setting, user: User | None, quran: repo.QuranCache) -> None:
+    if user is None:
+        return
+    user.arabic_mode = "text" if callback_data.value == "text" else "image"
     await _saved(cb, user, quran)
 
 

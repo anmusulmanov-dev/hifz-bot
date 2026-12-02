@@ -217,7 +217,19 @@ def review_grade(ayah_id: int) -> InlineKeyboardMarkup:
 
 
 def settings_menu() -> InlineKeyboardMarkup:
-    fields = ["daily", "reciter", "time", "tz", "translation", "translit", "repeat", "limit", "direction", "reset"]
+    fields = [
+        "daily",
+        "reciter",
+        "time",
+        "tz",
+        "translation",
+        "translit",
+        "arabic",
+        "repeat",
+        "limit",
+        "direction",
+        "reset",
+    ]
     rows = []
     for i in range(0, len(fields), 2):
         rows.append([(t(f"settings.{f}"), Setting(field="open", value=f).pack()) for f in fields[i : i + 2]])

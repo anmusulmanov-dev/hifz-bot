@@ -13,13 +13,15 @@ from bot.db.models import User
 from bot.i18n import t
 from bot.keyboards import inline as ikb
 from bot.keyboards.inline import Confirm
+from bot.services.render import LEGEND
 
 router = Router(name="help")
 
 
 @router.message(Command("yordam", "help"))
 async def cmd_help(message: Message) -> None:
-    await message.answer(t("help.text", disclaimer=t("disclaimer")), disable_web_page_preview=True)
+    legend = "\n".join(f"{icon} {name}" for icon, name in LEGEND)
+    await message.answer(t("help.text", disclaimer=t("disclaimer"), legend=legend), disable_web_page_preview=True)
 
 
 @router.message(Command("malumotlarimni_ochir"))

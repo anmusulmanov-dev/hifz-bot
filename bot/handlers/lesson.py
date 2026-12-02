@@ -16,7 +16,6 @@ from bot.handlers import flow
 from bot.i18n import t
 from bot.keyboards import inline as ikb
 from bot.keyboards.inline import Lesson, Review
-from bot.services import formatting
 
 router = Router(name="lesson")
 
@@ -126,21 +125,26 @@ async def on_repeat(
 
 @router.callback_query(Review.filter(F.action == "show"))
 async def on_show(
-    cb: CallbackQuery, callback_data: Review, session: AsyncSession, user: User | None, quran: repo.QuranCache
+    cb: CallbackQuery,
+    callback_data: Review,
+    bot: Bot,
+    session: AsyncSession,
+    user: User | None,
+    quran: repo.QuranCache,
 ) -> None:
     if user is None or cb.message is None:
         return
     await cb.answer()
-    view = await repo.ayah_view(session, quran, user, callback_data.ayah)
-    pages = formatting.ayah_card(view)
-    await cb.message.edit_text(
-        pages[0],
-        reply_markup=None
-        if len(pages) > 1  # type: ignore[union-attr]
-        else ikb.review_grade(callback_data.ayah),
+    await cb.message.edit_reply_markup(reply_markup=None)  # type: ignore[union-attr]
+    await flow.send_ayah(
+        bot,
+        session,
+        quran,
+        cb.message.chat.id,
+        user,
+        callback_data.ayah,
+        reply_markup=ikb.review_grade(callback_data.ayah),
     )
-    for i, text in enumerate(pages[1:], start=2):
-        await cb.message.answer(text, reply_markup=ikb.review_grade(callback_data.ayah) if i == len(pages) else None)
 
 
 @router.callback_query(Review.filter(F.action == "audio"))

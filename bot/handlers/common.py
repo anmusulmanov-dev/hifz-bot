@@ -56,6 +56,7 @@ def summary_kwargs(user: User, surah_names: dict[int, str]) -> dict[str, object]
         "tz": user.timezone,
         "translation": translation_label(user),
         "translit": t("on") if user.show_transliteration else t("off"),
+        "arabic": t("arabic.text_short") if user.arabic_mode == "text" else t("arabic.image_short"),
         "repeat": user.repeat_count,
         "limit": user.review_limit,
         "direction": t("dir." + user.direction),

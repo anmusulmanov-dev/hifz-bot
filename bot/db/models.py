@@ -43,6 +43,7 @@ class User(Base):
     translation: Mapped[str] = mapped_column(String(8), default="latn")  # latn | cyrl | none
     show_translation: Mapped[bool] = mapped_column(Boolean, default=True)
     show_transliteration: Mapped[bool] = mapped_column(Boolean, default=False)
+    arabic_mode: Mapped[str] = mapped_column(String(8), default="image", server_default="image")  # image | text
     repeat_count: Mapped[int] = mapped_column(SmallInteger, default=5)
     review_limit: Mapped[int] = mapped_column(SmallInteger, default=50)
     current_ayah_id: Mapped[int | None] = mapped_column(ForeignKey("ayahs.id"))
@@ -76,6 +77,7 @@ class Ayah(Base):
     translation_uz_latn: Mapped[str | None] = mapped_column(Text)  # M. Sodiq M. Yusuf (lotin)
     translation_uz_cyrl: Mapped[str | None] = mapped_column(Text)  # Alouddin Mansur (kirill)
     transliteration: Mapped[str | None] = mapped_column(Text)
+    text_tajweed: Mapped[str | None] = mapped_column(Text)  # quran.com text_uthmani_tajweed (rasm uchun)
     juz: Mapped[int] = mapped_column(SmallInteger, index=True)
     hizb: Mapped[int] = mapped_column(SmallInteger)
     page: Mapped[int] = mapped_column(SmallInteger)
@@ -90,6 +92,15 @@ class AudioCache(Base):
     reciter: Mapped[str] = mapped_column(String(64), primary_key=True)
     ayah_id: Mapped[int] = mapped_column(ForeignKey("ayahs.id"), primary_key=True)
     repeat: Mapped[int] = mapped_column(SmallInteger, primary_key=True)  # 1 = oddiy
+    tg_file_id: Mapped[str] = mapped_column(String(256))
+
+
+class ImageCache(Base):
+    """Chizilgan oyat rasmlarining Telegram file_id si (kalit: "ayah:<id>:<variant>:<sahifa>")."""
+
+    __tablename__ = "image_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
     tg_file_id: Mapped[str] = mapped_column(String(256))
 
 

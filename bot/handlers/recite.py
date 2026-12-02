@@ -25,7 +25,6 @@ from bot.handlers import flow
 from bot.i18n import t
 from bot.keyboards import inline as ikb
 from bot.keyboards.inline import Free, Info, Practice, Recite, Share, SurahPick
-from bot.services import formatting
 from bot.services import recite as rc
 from bot.services import tajweed_client as tc
 from bot.services.formatting import pack
@@ -343,11 +342,8 @@ async def _fallback(
     await state.set_state(None)
     mode, first = data.get("mode"), int(data.get("first", 0))
     if mode == "r":
-        view = await repo.ayah_view(session, quran, user, first)
-        cards = formatting.ayah_card(view)
         await bot.send_message(chat_id, t("recite.unavailable"))
-        for k, txt in enumerate(cards):
-            await bot.send_message(chat_id, txt, reply_markup=ikb.review_grade(first) if k == len(cards) - 1 else None)
+        await flow.send_ayah(bot, session, quran, chat_id, user, first, reply_markup=ikb.review_grade(first))
     elif mode == "l":
         await bot.send_message(chat_id, t("recite.unavailable"), reply_markup=ikb.new_card(first, user.repeat_count))
     else:
@@ -461,11 +457,8 @@ async def on_free_ayah(
 async def show_free(
     bot: Bot, session: AsyncSession, quran: repo.QuranCache, chat_id: int, user: User, ayah_id: int
 ) -> None:
-    view = await repo.ayah_view(session, quran, user, ayah_id)
-    cards = formatting.ayah_card(view)
     markup = ikb.free_card(ayah_id, ayah_id > 1, ayah_id < quran.index.last_id)
-    for k, txt in enumerate(cards):
-        await bot.send_message(chat_id, txt, reply_markup=markup if k == len(cards) - 1 else None)
+    await flow.send_ayah(bot, session, quran, chat_id, user, ayah_id, reply_markup=markup)
 
 
 @router.callback_query(Free.filter(F.action == "show"))

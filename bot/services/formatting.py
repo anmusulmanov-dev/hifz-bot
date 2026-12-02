@@ -26,6 +26,8 @@ class AyahView:
     page: int
     translation: str | None = None
     transliteration: str | None = None
+    text_tajweed: str | None = None
+    as_image: bool = False  # arabcha matn rasm sifatida (tajvid ranglari bilan)
 
 
 def header(a: AyahView) -> str:
@@ -40,6 +42,16 @@ def ayah_card(a: AyahView) -> list[str]:
     if a.translation:
         blocks.append(escape(a.translation))
     return pack(blocks)
+
+
+def extras(a: AyahView) -> list[str]:
+    """Rasm ostidagi matn bloklari: transliteratsiya va tarjima."""
+    out = []
+    if a.transliteration:
+        out.append(f"<i>{escape(a.transliteration)}</i>")
+    if a.translation:
+        out.append(escape(a.translation))
+    return out
 
 
 def pack(blocks: Sequence[str], limit: int = SAFE_LIMIT) -> list[str]:
