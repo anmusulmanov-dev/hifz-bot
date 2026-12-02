@@ -1,0 +1,19 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY bot/requirements.txt /app/bot/requirements.txt
+RUN pip install -r /app/bot/requirements.txt
+
+COPY alembic.ini /app/
+COPY migrations /app/migrations
+COPY scripts /app/scripts
+COPY bot /app/bot
+
+RUN useradd --create-home --uid 10001 app
+USER app
+# migratsiyalar har ishga tushishda qo'llanadi (idempotent)
+CMD ["sh", "-c", "alembic upgrade head && python -m bot.main"]

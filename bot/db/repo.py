@@ -1,0 +1,289 @@
+"""DB bilan ishlash. Har funksiya tashqaridan berilgan AsyncSession'da ishlaydi; commit chaqiruvchida."""
+
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from bot.db.models import AudioCache, Ayah, DailyLog, RecitationAttempt, Surah, User, UserAyah
+from bot.services import srs
+from bot.services.formatting import AyahView
+from bot.services.lesson import QuranIndex, new_ayah_sequence
+
+# ── Vaqt ──
+
+
+def local_now(user: User, now: dt.datetime | None = None) -> dt.datetime:
+    now = now or dt.datetime.now(dt.UTC)
+    return now.astimezone(ZoneInfo(user.timezone))
+
+
+def local_today(user: User, now: dt.datetime | None = None) -> dt.date:
+    return local_now(user, now).date()
+
+
+# ── Qur'on meta (xotirada keshlanadi) ──
+
+
+@dataclass
+class QuranCache:
+    index: QuranIndex
+    surah_names: dict[int, str]
+    surah_counts: dict[int, int]
+    juz_totals: dict[int, int]
+    _sequences: dict[tuple[str, int], list[int]] = field(default_factory=dict)
+
+    def sequence(self, direction: str, start_surah: int) -> list[int]:
+        key = (direction, start_surah)
+        if key not in self._sequences:
+            self._sequences[key] = new_ayah_sequence(self.index, direction, start_surah)
+        return self._sequences[key]
+
+
+async def load_quran(session: AsyncSession) -> QuranCache:
+    rows = (await session.execute(select(Ayah.id, Ayah.surah_id, Ayah.juz).order_by(Ayah.id))).all()
+    if not rows:
+        raise RuntimeError("ayahs table is empty: run scripts/import_quran.py")
+    surahs = (await session.execute(select(Surah.id, Surah.name_uz, Surah.ayah_count))).all()
+    juz_totals: dict[int, int] = {}
+    for r in rows:
+        juz_totals[r.juz] = juz_totals.get(r.juz, 0) + 1
+    return QuranCache(
+        index=QuranIndex(surah=[r.surah_id for r in rows], juz=[r.juz for r in rows], ids=[r.id for r in rows]),
+        surah_names={s.id: s.name_uz for s in surahs},
+        surah_counts={s.id: s.ayah_count for s in surahs},
+        juz_totals=juz_totals,
+    )
+
+
+# ── Foydalanuvchi ──
+
+
+async def get_user(session: AsyncSession, tg_id: int) -> User | None:
+    return await session.scalar(select(User).where(User.tg_id == tg_id))
+
+
+async def get_or_create_user(
+    session: AsyncSession, tg_id: int, first_name: str | None, username: str | None, defaults: dict | None = None
+) -> User:
+    user = await get_user(session, tg_id)
+    if user is None:
+        user = User(tg_id=tg_id, first_name=first_name, username=username, **(defaults or {}))
+        session.add(user)
+        await session.flush()
+    else:
+        user.first_name, user.username = first_name, username
+        if not user.is_active:
+            user.is_active = True
+    return user
+
+
+async def delete_user(session: AsyncSession, user: User) -> None:
+    await session.delete(user)
+
+
+async def reset_progress(session: AsyncSession, user: User) -> None:
+    for model in (UserAyah, DailyLog, RecitationAttempt):
+        await session.execute(delete(model).where(model.user_id == user.id))
+    user.current_ayah_id = None
+
+
+# ── Oyatlar ──
+
+
+async def ayah_view(session: AsyncSession, quran: QuranCache, user: User, ayah_id: int) -> AyahView:
+    a = await session.get(Ayah, ayah_id)
+    if a is None:
+        raise LookupError(ayah_id)
+    translation = None
+    if user.show_translation and user.translation != "none":
+        translation = a.translation_uz_cyrl if user.translation == "cyrl" else a.translation_uz_latn
+    return AyahView(
+        id=a.id,
+        surah_id=a.surah_id,
+        surah_name=quran.surah_names.get(a.surah_id, str(a.surah_id)),
+        ayah_number=a.ayah_number,
+        text_uthmani=a.text_uthmani,
+        words=a.words,
+        juz=a.juz,
+        page=a.page,
+        translation=translation,
+        transliteration=a.transliteration if user.show_transliteration else None,
+    )
+
+
+async def ayah_keys(session: AsyncSession, ids: list[int]) -> list[tuple[int, int]]:
+    rows = (await session.execute(select(Ayah.id, Ayah.surah_id, Ayah.ayah_number).where(Ayah.id.in_(ids)))).all()
+    by_id = {r.id: (r.surah_id, r.ayah_number) for r in rows}
+    return [by_id[i] for i in ids if i in by_id]
+
+
+# ── SRS ──
+
+
+async def learned_ids(session: AsyncSession, user_id: int) -> set[int]:
+    return set((await session.scalars(select(UserAyah.ayah_id).where(UserAyah.user_id == user_id))).all())
+
+
+async def due_ayah_ids(session: AsyncSession, user_id: int, today: dt.date, limit: int) -> list[int]:
+    if limit <= 0:
+        return []
+    q = (
+        select(UserAyah.ayah_id)
+        .where(UserAyah.user_id == user_id, UserAyah.due_date <= today)
+        .order_by(UserAyah.due_date, UserAyah.ayah_id)
+        .limit(limit)
+    )
+    return list((await session.scalars(q)).all())
+
+
+async def count_due(session: AsyncSession, user_id: int, today: dt.date) -> int:
+    q = select(func.count()).where(UserAyah.user_id == user_id, UserAyah.due_date <= today)
+    return int(await session.scalar(q) or 0)
+
+
+async def next_new_ayah_ids(
+    session: AsyncSession, quran: QuranCache, user: User, count: int, skip: set[int] | frozenset[int] = frozenset()
+) -> list[int]:
+    from bot.services.lesson import next_new_ayahs
+
+    seq = quran.sequence(user.direction, user.start_surah)
+    return next_new_ayahs(seq, await learned_ids(session, user.id), count, skip)
+
+
+async def _bump_log(session: AsyncSession, user_id: int, day: dt.date, column: str) -> None:
+    values = {"user_id": user_id, "date": day, "new_count": 0, "review_count": 0, "recite_count": 0, column: 1}
+    stmt = (
+        insert(DailyLog)
+        .values(**values)
+        .on_conflict_do_update(
+            index_elements=[DailyLog.user_id, DailyLog.date],
+            set_={column: getattr(DailyLog, column) + 1},
+        )
+    )
+    await session.execute(stmt)
+
+
+async def mark_learned(session: AsyncSession, quran: QuranCache, user: User, ayah_id: int, today: dt.date) -> bool:
+    """✅ Yodladim. Allaqachon yodlangan bo'lsa False."""
+    if await session.get(UserAyah, (user.id, ayah_id)) is not None:
+        return False
+    card = srs.new_card(today)
+    session.add(
+        UserAyah(
+            user_id=user.id,
+            ayah_id=ayah_id,
+            status=card.status,
+            interval_days=card.interval_days,
+            ease=card.ease,
+            due_date=card.due_date,
+            reps=0,
+            lapses=0,
+        )
+    )
+    await _bump_log(session, user.id, today, "new_count")
+    learned = await learned_ids(session, user.id) | {ayah_id}
+    seq = quran.sequence(user.direction, user.start_surah)
+    nxt = next((a for a in seq if a not in learned), None)
+    user.current_ayah_id = nxt
+    return True
+
+
+async def grade(
+    session: AsyncSession, user: User, ayah_id: int, result: srs.Result, today: dt.date, now: dt.datetime | None = None
+) -> UserAyah | None:
+    row = await session.get(UserAyah, (user.id, ayah_id))
+    if row is None:
+        return None
+    card = srs.Card(
+        interval_days=row.interval_days,
+        ease=row.ease,
+        reps=row.reps,
+        lapses=row.lapses,
+        status=row.status,
+        due_date=row.due_date,
+    )
+    new = srs.review(card, result, today)
+    row.interval_days, row.ease, row.reps, row.lapses = new.interval_days, new.ease, new.reps, new.lapses
+    row.status, row.due_date, row.last_result = new.status, new.due_date, result
+    row.last_reviewed_at = now or dt.datetime.now(dt.UTC)
+    await _bump_log(session, user.id, today, "review_count")
+    return row
+
+
+async def day_log(session: AsyncSession, user_id: int, day: dt.date) -> DailyLog | None:
+    return await session.get(DailyLog, (user_id, day))
+
+
+async def active_days(session: AsyncSession, user_id: int) -> list[dt.date]:
+    q = select(DailyLog.date).where(
+        DailyLog.user_id == user_id,
+        (DailyLog.new_count + DailyLog.review_count + DailyLog.recite_count) > 0,
+    )
+    return list((await session.scalars(q)).all())
+
+
+# ── Progress ──
+
+
+@dataclass(frozen=True)
+class ProgressData:
+    learned: int
+    per_surah: dict[int, int]
+    per_juz: dict[int, int]
+    due_today: int
+    overdue: int
+    mastered: int
+
+
+async def progress(session: AsyncSession, user_id: int, today: dt.date) -> ProgressData:
+    rows = (
+        await session.execute(
+            select(Ayah.surah_id, Ayah.juz, UserAyah.due_date, UserAyah.status)
+            .join(Ayah, Ayah.id == UserAyah.ayah_id)
+            .where(UserAyah.user_id == user_id)
+        )
+    ).all()
+    per_surah: dict[int, int] = {}
+    per_juz: dict[int, int] = {}
+    due = overdue = mastered = 0
+    for r in rows:
+        per_surah[r.surah_id] = per_surah.get(r.surah_id, 0) + 1
+        per_juz[r.juz] = per_juz.get(r.juz, 0) + 1
+        if r.due_date == today:
+            due += 1
+        elif r.due_date < today:
+            overdue += 1
+        if r.status == "mastered":
+            mastered += 1
+    return ProgressData(len(rows), per_surah, per_juz, due, overdue, mastered)
+
+
+# ── Audio kesh ──
+
+
+async def cached_file_id(session: AsyncSession, reciter: str, ayah_id: int, repeat: int) -> str | None:
+    row = await session.get(AudioCache, (reciter, ayah_id, repeat))
+    return row.tg_file_id if row else None
+
+
+async def save_file_id(session: AsyncSession, reciter: str, ayah_id: int, repeat: int, file_id: str) -> None:
+    stmt = insert(AudioCache).values(reciter=reciter, ayah_id=ayah_id, repeat=repeat, tg_file_id=file_id)
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[AudioCache.reciter, AudioCache.ayah_id, AudioCache.repeat], set_={"tg_file_id": file_id}
+        )
+    )
+
+
+# ── Eslatmalar ──
+
+
+async def reminder_candidates(session: AsyncSession) -> list[User]:
+    q = select(User).where(User.is_active.is_(True), User.onboarded.is_(True))
+    return list((await session.scalars(q)).all())

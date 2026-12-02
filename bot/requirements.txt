@@ -1,0 +1,11 @@
+aiogram==3.34.0
+SQLAlchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+alembic==1.14.0
+redis==5.2.1
+APScheduler==3.11.0
+pydantic-settings==2.16.3
+httpx==0.28.1
+tzdata==2024.2
+# faqat import skripti uchun (transliteratsiya fonetik skriptdan yasaladi)
+quran-transcript==0.7.1

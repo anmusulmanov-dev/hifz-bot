@@ -1,18 +1,31 @@
 name: hifz
 
+x-restart: &restart
+  restart: unless-stopped
+
 services:
+  bot:
+    <<: *restart
+    build:
+      context: .
+      dockerfile: bot/Dockerfile
+    image: hifz-bot:latest
+    env_file: .env
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      tajweed: { condition: service_started }
+    networks: [backend]
+
   tajweed:
+    <<: *restart
     build:
       context: .
       dockerfile: tajweed_service/Dockerfile
     image: hifz-tajweed:latest
-    restart: unless-stopped
     env_file: .env
-    environment:
-      TAJWEED_MAX_CONCURRENCY: ${TAJWEED_MAX_CONCURRENCY:-2}
-    # Port tashqariga ochilmaydi: faqat ichki "backend" tarmog'ida, bot http://tajweed:8000 orqali murojaat qiladi
-    expose:
-      - "8000"
+    # Port tashqariga ochilmaydi: faqat ichki "backend" tarmog'ida (bot → http://tajweed:8000)
+    expose: ["8000"]
     networks: [backend]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if b'\"ok\"' in urllib.request.urlopen('http://localhost:8000/health').read() else 1)"]
@@ -20,6 +33,37 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 3
+
+  postgres:
+    <<: *restart
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hifz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hifz}
+      POSTGRES_DB: ${POSTGRES_DB:-hifz}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-hifz} -d $${POSTGRES_DB:-hifz}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    <<: *restart
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
+  redisdata:
 
 networks:
   backend:
