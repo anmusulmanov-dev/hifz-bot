@@ -5,7 +5,7 @@ from __future__ import annotations
 from html import escape
 
 from aiogram import Bot, F, Router
-from aiogram.filters import CommandStart
+from aiogram.filters import CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.config import RECITERS, get_settings
 from bot.db import repo
 from bot.db.models import User
-from bot.handlers import flow
+from bot.handlers import flow, groups
 from bot.handlers.common import parse_int, parse_time, parse_tz, summary_kwargs
 from bot.i18n import t
 from bot.keyboards import inline as ikb
@@ -33,7 +33,14 @@ class OnbState(StatesGroup):
 
 
 @router.message(CommandStart())
-async def cmd_start(message: Message, session: AsyncSession, user: User | None, state: FSMContext) -> None:
+async def cmd_start(
+    message: Message,
+    command: CommandObject,
+    bot: Bot,
+    session: AsyncSession,
+    user: User | None,
+    state: FSMContext,
+) -> None:
     s = get_settings()
     tg = message.from_user
     assert tg is not None
@@ -42,6 +49,9 @@ async def cmd_start(message: Message, session: AsyncSession, user: User | None, 
     )
     await state.set_state(None)
     name = escape(tg.first_name or "")
+    args = command.args or ""
+    if args.startswith(groups.INVITE_PREFIX):  # t.me/<bot>?start=g_<kod> — guruhga taklif
+        await groups.join_by_code(bot, session, message, user, args[len(groups.INVITE_PREFIX) :])
     if user.onboarded:
         await message.answer(t("start.welcome_back", name=name))
         return

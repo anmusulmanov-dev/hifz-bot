@@ -50,6 +50,7 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_reminder_date: Mapped[dt.date | None] = mapped_column(Date)
     last_evening_date: Mapped[dt.date | None] = mapped_column(Date)
+    last_weekly_date: Mapped[dt.date | None] = mapped_column(Date)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -152,3 +153,17 @@ class GroupMember(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     role: Mapped[str] = mapped_column(String(16))  # teacher | student
     joined_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GroupTask(Base):
+    """Ustoz vazifasi: masalan "ertaga Mulk 1–10"."""
+
+    __tablename__ = "group_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    ayah_from: Mapped[int] = mapped_column(ForeignKey("ayahs.id"))
+    ayah_to: Mapped[int] = mapped_column(ForeignKey("ayahs.id"))
+    due_date: Mapped[dt.date] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(String(256))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -226,3 +226,6 @@ __marimo__/
 .env
 tajweed_service/models/
 .ruff_cache/
+
+# backup fayllari (scripts/backup.sh)
+backups/

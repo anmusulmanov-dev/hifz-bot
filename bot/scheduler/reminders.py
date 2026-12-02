@@ -3,6 +3,7 @@
 Har daqiqada bitta ish: foydalanuvchining mahalliy vaqti `reminder_time` dan o'tgan va bugun hali eslatilmagan
 bo'lsa — ertalabki xabar. Holat DB'da (`last_reminder_date`, `last_evening_date`), shuning uchun bot qayta
 ishga tushsa ham hech narsa yo'qolmaydi va takrorlanmaydi; qisqa uzilishdan keyin kechikkan eslatma yuboriladi.
+Yakshanba 20:00 dan keyin — haftalik hisobot (`last_weekly_date`).
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from bot.handlers import flow
 from bot.i18n import t
 from bot.keyboards import inline as ikb
 from bot.services.formatting import streaks
+from bot.services.stats import active_in_last, activity_bar, top_errors, week_summary, weekly_due
+from bot.texts.tajweed_uz import rule_name
 
 log = logging.getLogger(__name__)
 CATCH_UP = dt.timedelta(hours=3)  # bundan ko'p kechiksa (masalan server uzoq o'chgan) eslatma yuborilmaydi
@@ -84,8 +87,45 @@ async def tick(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession], now: dt
                     if await _send(bot, user, text):
                         sent += 1
                         await asyncio.sleep(delay)
+            if user.is_active and weekly_due(local, user.last_weekly_date):
+                user.last_weekly_date = today
+                if await _send(bot, user, await weekly_text(session, user, today, now)):
+                    sent += 1
+                    await asyncio.sleep(delay)
             await session.commit()
     return sent
+
+
+async def weekly_text(session: AsyncSession, user: User, today: dt.date, now: dt.datetime) -> str:
+    """Haftalik hisobot (dushanba–yakshanba)."""
+    start = today - dt.timedelta(days=6)
+    logs = await repo.logs_between(session, user.id, start, today)
+    since = now - dt.timedelta(days=7)
+    week = week_summary(
+        [(lg.new_count, lg.review_count, lg.recite_count) for lg in logs],
+        await repo.scores_since(session, user.id, since),
+        sum(1 for lg in logs if lg.new_count + lg.review_count + lg.recite_count > 0),
+    )
+    title = t("weekly.title", start=start.strftime("%d.%m"), end=today.strftime("%d.%m"))
+    if week.active_days == 0:
+        return f"{title}\n\n{t('weekly.empty')}"
+    days = await repo.active_days(session, user.id)
+    body = t(
+        "weekly.body",
+        new=week.new,
+        reviews=week.reviews,
+        recitations=week.recitations,
+        avg=t("weekly.avg", avg=week.avg_score) if week.avg_score is not None else "",
+        days=week.active_days,
+        bar=activity_bar(active_in_last(days, today, 7)),
+        streak=streaks(days, today)[0],
+        learned=await repo.learned_count(session, user.id),
+    )
+    text = f"{title}\n\n{body}"
+    top = top_errors(await repo.rule_errors_since(session, user.id, since), 1)
+    if top:
+        text += "\n\n" + t("weekly.top", name=rule_name(top[0][0]), n=top[0][1])
+    return text
 
 
 def setup(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIOScheduler:

@@ -24,7 +24,7 @@ from bot.db.models import User
 from bot.handlers import flow
 from bot.i18n import t
 from bot.keyboards import inline as ikb
-from bot.keyboards.inline import Free, Info, Recite, SurahPick
+from bot.keyboards.inline import Free, Info, Practice, Recite, Share, SurahPick
 from bot.services import formatting
 from bot.services import recite as rc
 from bot.services import tajweed_client as tc
@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 router = Router(name="recite")
 
 GRADE_ICON = {"good": "✅", "hard": "🤏", "fail": "❌"}
+MAX_RANGE = 10  # tajvid servisi bir so'rovda ko'pi bilan 10 oyatni qabul qiladi
 _busy: set[int] = set()  # bir foydalanuvchidan bir vaqtda faqat 1 ta tahlil (bitta bot jarayoni)
 
 
@@ -69,13 +70,28 @@ async def begin(
     mode: str,
     ayah_id: int,
     ayah_to: int | None = None,
+    ayah_ids: list[int] | None = None,
 ) -> None:
-    seg = rc.Segment(ayah_id, ayah_to if ayah_to and ayah_to > ayah_id else None)
+    """ayah_ids — bir nechta (ketma-ket bo'lmagan) oyat, har biri alohida ovoz bilan (🎯 Mashq).
+    Diapazon tajvid servisi chegarasidan (10 oyat) katta bo'lsa — darhol oyatma-oyat so'raladi."""
+    if ayah_ids:
+        segments = [rc.Segment(a) for a in ayah_ids]
+    elif ayah_to and ayah_to - ayah_id + 1 > MAX_RANGE:
+        segments = [rc.Segment(a) for a in range(ayah_id, ayah_to + 1)]
+    else:
+        segments = [rc.Segment(ayah_id, ayah_to if ayah_to and ayah_to > ayah_id else None)]
     await state.set_state(ReciteState.waiting)
-    await state.update_data(
-        recite={"mode": mode, "first": ayah_id, "to": ayah_to or 0, "segments": [seg.to_dict()], "i": 0, "results": []}
-    )
-    await _prompt(bot, session, quran, chat_id, seg, 0, 1)
+    data = {
+        "mode": mode,
+        "first": ayah_id,
+        "to": ayah_to or 0,
+        "segments": [s.to_dict() for s in segments],
+        "i": 0,
+        "results": [],
+        "voice_msgs": [],
+    }
+    await state.update_data(recite=data)
+    await _prompt(bot, session, quran, chat_id, segments[0], 0, len(segments))
 
 
 async def _prompt(
@@ -207,6 +223,7 @@ async def on_voice(
     today = repo.local_today(user)
     await repo.save_attempt(session, user, result, seg.part_index, today)
     data.setdefault("results", []).append(result)
+    data.setdefault("voice_msgs", []).append(message.message_id)  # faqat ID (ustozga forward uchun), ovoz emas
     i += 1
     if i < len(segments):
         data["i"] = i
@@ -216,14 +233,21 @@ async def on_voice(
         return
     await state.set_state(None)
     await state.update_data(recite=None)
-    await _finish(bot, session, quran, message.chat.id, user, data, today)
+    await _finish(bot, session, quran, state, message.chat.id, user, data, today)
 
 
 REJECT_CODES = {"audio_empty", "audio_too_long", "audio_invalid", "unknown_ayah"}
 
 
 async def _finish(
-    bot: Bot, session: AsyncSession, quran: repo.QuranCache, chat_id: int, user: User, data: dict[str, Any], today: Any
+    bot: Bot,
+    session: AsyncSession,
+    quran: repo.QuranCache,
+    state: FSMContext,
+    chat_id: int,
+    user: User,
+    data: dict[str, Any],
+    today: Any,
 ) -> None:
     words = rc.merge_results(data["results"])
     summary = rc.summarize(words)
@@ -244,10 +268,66 @@ async def _finish(
                 days=row.interval_days,
                 date=row.due_date.strftime("%d.%m"),
             )
-    markup = ikb.recite_result(first, mode, to, rc.top_rules(summary.rule_errors, 4), RULE_NAMES)
+    has_teacher = bool(await repo.teachers_of(session, user.id))
+    if has_teacher:
+        title = headers.get(ids[0], "") + (f" – {headers.get(ids[-1], '')}" if len(ids) > 1 else "")
+        await state.update_data(last_share={"msgs": data.get("voice_msgs", []), "title": title, "score": summary.score})
+    markup = ikb.recite_result(first, mode, to, rc.top_rules(summary.rule_errors, 4), RULE_NAMES, share=has_teacher)
     chunks = pack(text.split("\n\n"))
     for k, chunk in enumerate(chunks):
         await bot.send_message(chat_id, chunk, reply_markup=markup if k == len(chunks) - 1 else None)
+
+
+@router.callback_query(Share.filter())
+async def on_share(cb: CallbackQuery, bot: Bot, session: AsyncSession, user: User | None, state: FSMContext) -> None:
+    """Shogird o'z o'qishini (ovozli xabarlarini) ustozga yuboradi — faqat o'zi bosganda (rozilik)."""
+    if user is None or cb.message is None:
+        return
+    share = (await state.get_data()).get("last_share") or {}
+    teachers = await repo.teachers_of(session, user.id)
+    if not teachers:
+        await cb.answer(t("share.none"), show_alert=True)
+        return
+    if not share.get("msgs"):
+        await cb.answer(t("share.expired"), show_alert=True)
+        return
+    student = escape(user.first_name or (f"@{user.username}" if user.username else str(user.tg_id)))
+    caption = t("share.caption", student=student, title=escape(share.get("title", "")), score=share.get("score", 0))
+    sent = 0
+    for teacher in teachers:
+        try:
+            await bot.send_message(teacher.tg_id, caption)
+            for mid in share["msgs"]:
+                await bot.forward_message(teacher.tg_id, from_chat_id=cb.message.chat.id, message_id=mid)
+            sent += 1
+        except Exception:  # ustoz botni bloklagan va h.k. — boshqalariga yuborishda davom etamiz
+            log.warning("cannot share to teacher %s", teacher.id, exc_info=True)
+    await state.update_data(last_share=None)
+    await cb.answer(t("share.sent", n=sent), show_alert=True)
+    await cb.message.edit_reply_markup(reply_markup=None)  # type: ignore[union-attr]
+
+
+@router.callback_query(Practice.filter())
+async def on_practice(
+    cb: CallbackQuery,
+    callback_data: Practice,
+    bot: Bot,
+    session: AsyncSession,
+    user: User | None,
+    quran: repo.QuranCache,
+    state: FSMContext,
+) -> None:
+    """🎯 Mashq: shu qoida bo'yicha xato uchragan, yodlangan 5 ta oyat — har biri alohida ovoz bilan."""
+    if user is None or cb.message is None:
+        return
+    ids = await repo.practice_ayahs(session, user.id, callback_data.rule, 5)
+    if not ids:
+        await cb.answer(t("practice.none"), show_alert=True)
+        return
+    await cb.answer()
+    name = RULE_NAMES.get(callback_data.rule, callback_data.rule)
+    await bot.send_message(cb.message.chat.id, t("practice.intro", name=escape(name), n=len(ids)))
+    await begin(bot, session, quran, state, cb.message.chat.id, "f", ids[0], ayah_ids=ids)
 
 
 async def _fallback(

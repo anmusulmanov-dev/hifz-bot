@@ -243,7 +243,7 @@ def confirm(what: str, yes_text: str) -> InlineKeyboardMarkup:
 
 
 def recite_result(
-    ayah_id: int, mode: str, to: int, rules: list[str], rule_names: dict[str, str]
+    ayah_id: int, mode: str, to: int, rules: list[str], rule_names: dict[str, str], share: bool = False
 ) -> InlineKeyboardMarkup:
     rows = [
         [
@@ -260,6 +260,8 @@ def recite_result(
         )
     elif mode in ("r", "k"):
         rows.append([(t("recite.btn_next"), Recite(action="next", ayah=ayah_id, mode=mode, to=to).pack())])
+    if share:
+        rows.append([(t("share.btn"), Share(ayah=ayah_id, score=0).pack())])
     info = [(t("recite.info_btn", name=rule_names.get(r, r)), Info(rule=r).pack()) for r in rules]
     rows.extend(info[i : i + 2] for i in range(0, len(info), 2))
     return kb(rows)
@@ -284,3 +286,70 @@ def free_card(ayah_id: int, has_prev: bool, has_next: bool) -> InlineKeyboardMar
     if nav:
         rows.append(nav)
     return kb(rows)
+
+
+# ── 3-bosqich ──
+
+
+class Practice(CallbackData, prefix="pr"):
+    rule: str
+
+
+class Grp(CallbackData, prefix="gr"):
+    action: str  # open | task | link | delete | leave
+    gid: int
+
+
+class Share(CallbackData, prefix="sh"):
+    ayah: int
+    score: int
+
+
+class TaskOpen(CallbackData, prefix="tk"):
+    tid: int
+
+
+def practice_buttons(rules: list[tuple[str, str]]) -> InlineKeyboardMarkup | None:
+    if not rules:
+        return None
+    return kb([[(t("practice.btn", name=name), Practice(rule=rule).pack())] for rule, name in rules])
+
+
+def groups_list(items: list[tuple[int, str, str]]) -> InlineKeyboardMarkup | None:
+    """items: (gid, name, role)."""
+    rows = []
+    for gid, name, role in items:
+        if role == "teacher":
+            rows.append([(t("group.btn_open", name=name), Grp(action="open", gid=gid).pack())])
+        else:
+            rows.append([(t("group.btn_leave", name=name), Grp(action="leave", gid=gid).pack())])
+    return kb(rows) if rows else None
+
+
+def group_dashboard(gid: int) -> InlineKeyboardMarkup:
+    return kb(
+        [
+            [
+                (t("group.btn_task"), Grp(action="task", gid=gid).pack()),
+                (t("group.btn_link"), Grp(action="link", gid=gid).pack()),
+            ],
+            [(t("group.btn_delete"), Grp(action="delete", gid=gid).pack())],
+        ]
+    )
+
+
+def task_card(first: int, last: int) -> InlineKeyboardMarkup:
+    return kb(
+        [
+            [
+                (t("task.btn_listen"), Recite(action="listen", ayah=first, mode="f", to=last).pack()),
+                (t("task.btn_recite"), Recite(action="start", ayah=first, mode="f", to=last).pack()),
+            ]
+        ]
+    )
+
+
+def tasks_list(items: list[tuple[int, str]]) -> InlineKeyboardMarkup | None:
+    return (
+        kb([[(t("task.btn_open", range=label), TaskOpen(tid=tid).pack())] for tid, label in items]) if items else None
+    )

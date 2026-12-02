@@ -16,8 +16,8 @@ from aiogram.types import BotCommand, ErrorEvent
 from bot.config import get_settings
 from bot.db import repo
 from bot.db.session import make_engine, make_sessionmaker
+from bot.handlers import admin, groups, lesson, progress, recite, settings, start
 from bot.handlers import help as help_h
-from bot.handlers import lesson, progress, recite, settings, start
 from bot.i18n import t
 from bot.middlewares import DbMiddleware
 from bot.scheduler import reminders
@@ -53,6 +53,8 @@ COMMANDS = [
     ("progress", "Progress va streak"),
     ("tekshir", "Oyatni o'qib tekshirish: /tekshir 2:255"),
     ("sura", "Sura va oyatni tanlash"),
+    ("vazifalar", "Ustoz bergan vazifalar"),
+    ("guruhlarim", "Guruhlar (ustoz-shogird)"),
     ("sozlamalar", "Sozlamalar"),
     ("yordam", "Yordam va manbalar"),
 ]
@@ -74,7 +76,17 @@ async def main() -> None:
     dp = Dispatcher(storage=RedisStorage.from_url(s.redis_url))
     dp["quran"] = quran
     dp.update.outer_middleware(DbMiddleware(sessionmaker))
-    for r in (start.router, lesson.router, progress.router, settings.router, help_h.router, recite.router):
+    routers = (
+        start.router,
+        lesson.router,
+        progress.router,
+        settings.router,
+        help_h.router,
+        groups.router,
+        admin.router,
+        recite.router,  # oxirida: holatsiz ovozli xabarlarni ushlaydi
+    )
+    for r in routers:
         dp.include_router(r)
 
     @dp.errors()

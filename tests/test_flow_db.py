@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from bot.db import repo
-from bot.db.models import Ayah, Base, Surah
+from bot.db.models import Ayah, Base, RecitationAttempt, Surah
 from bot.db.session import make_sessionmaker
 from bot.handlers import flow
 from bot.scheduler import reminders
@@ -219,3 +219,31 @@ async def test_delete_user_cascades(db):
     async with sm() as s:
         assert (await s.execute(text("select count(*) from user_ayah"))).scalar() == 0
         assert (await s.execute(text("select count(*) from daily_log"))).scalar() == 0
+
+
+async def test_weekly_report_on_sunday(db, monkeypatch):
+    sm = db
+    sunday = dt.date(2026, 12, 6)
+    async with sm() as s:
+        quran = await repo.load_quran(s)
+        u = await repo.get_or_create_user(s, 400, "C", None)
+        u.onboarded, u.timezone = True, "Asia/Tashkent"
+        u.last_reminder_date = sunday  # ertalabki eslatma bu testga aralashmasin
+        await s.flush()
+        for i, aid in enumerate((1, 2, 3)):
+            await repo.mark_learned(s, quran, u, aid, sunday - dt.timedelta(days=i))
+        s.add(
+            RecitationAttempt(
+                user_id=u.id, ayah_id=1, part_index=None, duration_sec=4.0, score=80, words=[], rule_errors={"gunna": 4}
+            )
+        )
+        await s.commit()
+
+    bot = FakeBot()
+    assert await reminders.tick(bot, sm, now=at(sunday, 19, 59)) == 0
+    assert await reminders.tick(bot, sm, now=at(sunday, 20, 0)) == 1
+    report = bot.texts()[-1]
+    assert "Haftalik hisobot" in report and "30.11 – 06.12" in report
+    assert "Yangi oyatlar: <b>3</b>" in report and "oʻrtacha 80/100" in report
+    assert "Faol kunlar: 3/7" in report and "Gʻunna (4 marta)" in report
+    assert await reminders.tick(bot, sm, now=at(sunday, 20, 1)) == 0  # takrorlanmaydi

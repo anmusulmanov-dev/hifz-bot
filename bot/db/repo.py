@@ -10,7 +10,18 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.db.models import AudioCache, Ayah, DailyLog, RecitationAttempt, Surah, User, UserAyah
+from bot.db.models import (
+    AudioCache,
+    Ayah,
+    DailyLog,
+    Group,
+    GroupMember,
+    GroupTask,
+    RecitationAttempt,
+    Surah,
+    User,
+    UserAyah,
+)
 from bot.services import srs
 from bot.services.formatting import AyahView
 from bot.services.lesson import QuranIndex, new_ayah_sequence
@@ -334,3 +345,167 @@ def _score(words: list[dict]) -> int:
 async def is_due(session: AsyncSession, user_id: int, ayah_id: int, today: dt.date) -> bool:
     row = await session.get(UserAyah, (user_id, ayah_id))
     return row is not None and row.due_date <= today
+
+
+# ── 3-bosqich: statistika, guruhlar, admin ──
+
+
+async def rule_errors_since(session: AsyncSession, user_id: int, since: dt.datetime) -> list[dict]:
+    q = select(RecitationAttempt.rule_errors).where(
+        RecitationAttempt.user_id == user_id, RecitationAttempt.created_at >= since
+    )
+    return list((await session.scalars(q)).all())
+
+
+async def practice_ayahs(session: AsyncSession, user_id: int, rule: str, limit: int = 5) -> list[int]:
+    """Shu qoida bo'yicha xato uchragan, foydalanuvchi yodlagan oyatlar (eng ko'p xatolisi birinchi)."""
+    rows = (
+        await session.execute(
+            select(RecitationAttempt.ayah_id, RecitationAttempt.rule_errors)
+            .join(
+                UserAyah,
+                (UserAyah.user_id == RecitationAttempt.user_id) & (UserAyah.ayah_id == RecitationAttempt.ayah_id),
+            )
+            .where(RecitationAttempt.user_id == user_id, RecitationAttempt.rule_errors.has_key(rule))
+        )
+    ).all()
+    counts: dict[int, int] = {}
+    for aid, rules in rows:
+        counts[aid] = counts.get(aid, 0) + int((rules or {}).get(rule, 0))
+    return [a for a, _ in sorted(counts.items(), key=lambda x: (-x[1], x[0]))[:limit]]
+
+
+async def logs_between(session: AsyncSession, user_id: int, start: dt.date, end: dt.date) -> list[DailyLog]:
+    q = select(DailyLog).where(DailyLog.user_id == user_id, DailyLog.date >= start, DailyLog.date <= end)
+    return list((await session.scalars(q)).all())
+
+
+async def scores_since(session: AsyncSession, user_id: int, since: dt.datetime) -> list[int]:
+    q = select(RecitationAttempt.score).where(
+        RecitationAttempt.user_id == user_id, RecitationAttempt.created_at >= since
+    )
+    return list((await session.scalars(q)).all())
+
+
+async def learned_count(session: AsyncSession, user_id: int) -> int:
+    return int(await session.scalar(select(func.count()).where(UserAyah.user_id == user_id)) or 0)
+
+
+# guruhlar
+
+
+async def create_group(session: AsyncSession, owner: User, name: str, code: str) -> Group:
+    g = Group(name=name, owner_user_id=owner.id, invite_code=code)
+    session.add(g)
+    await session.flush()
+    session.add(GroupMember(group_id=g.id, user_id=owner.id, role="teacher"))
+    await session.flush()
+    return g
+
+
+async def group_by_code(session: AsyncSession, code: str) -> Group | None:
+    return await session.scalar(select(Group).where(Group.invite_code == code))
+
+
+async def join_group(session: AsyncSession, group: Group, user: User) -> bool:
+    """False — allaqachon a'zo."""
+    if await session.get(GroupMember, (group.id, user.id)) is not None:
+        return False
+    session.add(GroupMember(group_id=group.id, user_id=user.id, role="student"))
+    await session.flush()
+    return True
+
+
+async def membership(session: AsyncSession, group_id: int, user_id: int) -> GroupMember | None:
+    return await session.get(GroupMember, (group_id, user_id))
+
+
+async def user_groups(session: AsyncSession, user_id: int) -> list[tuple[Group, str]]:
+    rows = (
+        await session.execute(
+            select(Group, GroupMember.role)
+            .join(GroupMember, GroupMember.group_id == Group.id)
+            .where(GroupMember.user_id == user_id)
+            .order_by(Group.id)
+        )
+    ).all()
+    return [(g, role) for g, role in rows]
+
+
+async def group_members(session: AsyncSession, group_id: int, role: str | None = None) -> list[User]:
+    q = select(User).join(GroupMember, GroupMember.user_id == User.id).where(GroupMember.group_id == group_id)
+    if role:
+        q = q.where(GroupMember.role == role)
+    return list((await session.scalars(q.order_by(User.id))).all())
+
+
+async def teachers_of(session: AsyncSession, student_id: int) -> list[User]:
+    """Shogird a'zo bo'lgan guruhlarning ustozlari."""
+    sub = select(GroupMember.group_id).where(GroupMember.user_id == student_id, GroupMember.role == "student")
+    q = (
+        select(User)
+        .join(GroupMember, GroupMember.user_id == User.id)
+        .where(GroupMember.group_id.in_(sub), GroupMember.role == "teacher", User.id != student_id)
+        .distinct()
+    )
+    return list((await session.scalars(q)).all())
+
+
+async def leave_group(session: AsyncSession, group_id: int, user_id: int) -> None:
+    await session.execute(delete(GroupMember).where(GroupMember.group_id == group_id, GroupMember.user_id == user_id))
+
+
+async def delete_group(session: AsyncSession, group_id: int) -> None:
+    await session.execute(delete(Group).where(Group.id == group_id))
+
+
+async def add_task(
+    session: AsyncSession, group_id: int, ayah_from: int, ayah_to: int, due: dt.date, note: str | None
+) -> GroupTask:
+    task = GroupTask(group_id=group_id, ayah_from=ayah_from, ayah_to=ayah_to, due_date=due, note=note)
+    session.add(task)
+    await session.flush()
+    return task
+
+
+async def active_tasks(session: AsyncSession, user_id: int, today: dt.date) -> list[tuple[GroupTask, Group]]:
+    q = (
+        select(GroupTask, Group)
+        .join(Group, Group.id == GroupTask.group_id)
+        .join(GroupMember, GroupMember.group_id == Group.id)
+        .where(GroupMember.user_id == user_id, GroupMember.role == "student", GroupTask.due_date >= today)
+        .order_by(GroupTask.due_date, GroupTask.id)
+    )
+    return [(tk, g) for tk, g in (await session.execute(q)).all()]
+
+
+# admin
+
+
+@dataclass(frozen=True)
+class AdminStats:
+    users: int
+    onboarded: int
+    active: int
+    today_active: int
+    recitations_today: int
+    recitations_total: int
+    groups: int
+
+
+async def admin_stats(session: AsyncSession, today: dt.date) -> AdminStats:
+    async def count(q) -> int:  # type: ignore[no-untyped-def]
+        return int(await session.scalar(q) or 0)
+
+    day_start = dt.datetime.combine(today, dt.time(0), tzinfo=dt.UTC) - dt.timedelta(hours=14)
+    return AdminStats(
+        users=await count(select(func.count()).select_from(User)),
+        onboarded=await count(select(func.count()).select_from(User).where(User.onboarded.is_(True))),
+        active=await count(select(func.count()).select_from(User).where(User.is_active.is_(True))),
+        today_active=await count(select(func.count(func.distinct(DailyLog.user_id))).where(DailyLog.date == today)),
+        recitations_today=await count(
+            select(func.count()).select_from(RecitationAttempt).where(RecitationAttempt.created_at >= day_start)
+        ),
+        recitations_total=await count(select(func.count()).select_from(RecitationAttempt)),
+        groups=await count(select(func.count()).select_from(Group)),
+    )

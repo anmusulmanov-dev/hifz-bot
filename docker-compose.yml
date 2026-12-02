@@ -61,6 +61,24 @@ services:
       timeout: 3s
       retries: 10
 
+  backup:
+    <<: *restart
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hifz}
+      POSTGRES_DB: ${POSTGRES_DB:-hifz}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-hifz}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+      TZ: ${DEFAULT_TIMEZONE:-Asia/Tashkent}
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup.sh:/scripts/backup.sh:ro
+    # har kuni 03:30 da (TZ bo'yicha) pg_dump; crond oldingi planda ishlaydi
+    entrypoint: ["sh", "-c", "echo \"$${BACKUP_CRON:-30 3 * * *} sh /scripts/backup.sh >> /proc/1/fd/1 2>&1\" | crontab - && exec crond -f -l 8"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
 volumes:
   pgdata:
   redisdata:

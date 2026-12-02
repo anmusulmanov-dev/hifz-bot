@@ -21,7 +21,15 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.methods import AnswerCallbackQuery, GetFile, SendAudio, SendMessage, TelegramMethod
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    ForwardMessage,
+    GetFile,
+    GetMe,
+    SendAudio,
+    SendMessage,
+    TelegramMethod,
+)
 from aiogram.types import Audio, CallbackQuery, Chat, File, Message, Update, User, Voice
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -29,8 +37,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from bot.db import repo
 from bot.db.models import Ayah, Base, Surah, UserAyah
 from bot.db.session import make_sessionmaker
+from bot.handlers import admin, groups, lesson, progress, recite, settings, start
 from bot.handlers import help as help_h
-from bot.handlers import lesson, progress, recite, settings, start
 from bot.middlewares import DbMiddleware
 from bot.services import audio
 from bot.services import tajweed_client as tc
@@ -67,6 +75,8 @@ class FakeSession(BaseSession):
                 audio=Audio(file_id=f"F{self._id}", file_unique_id=f"U{self._id}", duration=5),
                 reply_markup=method.reply_markup,
             ).as_(bot)
+        if isinstance(method, GetMe):
+            return User(id=1, is_bot=True, first_name="hifz", username="hifzuzbot")
         if isinstance(method, GetFile):
             return File(file_id=method.file_id, file_unique_id="u", file_path="voice/file_1.oga")
         return True
@@ -141,6 +151,8 @@ async def env(monkeypatch):
     def handle(req: httpx.Request) -> httpx.Response:
         if service["down"]:
             raise httpx.ConnectError("refused", request=req)
+        if req.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok", "model": "tajweed-v2-int8"})
         body = req.content.decode(errors="ignore")
         fields = dict(re.findall(r'name="(\w+)"\r\n\r\n([^\r]*)\r\n', body))
         service["calls"].append(fields)
@@ -160,7 +172,16 @@ async def env(monkeypatch):
     dp = Dispatcher(storage=MemoryStorage())
     dp["quran"] = quran
     dp.update.outer_middleware(DbMiddleware(sm))
-    routers = (start.router, lesson.router, progress.router, settings.router, help_h.router, recite.router)
+    routers = (
+        start.router,
+        lesson.router,
+        progress.router,
+        settings.router,
+        help_h.router,
+        groups.router,
+        admin.router,
+        recite.router,
+    )
     for r in routers:
         dp.include_router(r)
     yield SimpleNamespace(bot=bot, dp=dp, fake=fake, sm=sm, service=service)
@@ -179,14 +200,16 @@ def _next() -> int:
     return _uid
 
 
-async def send_text(bot: Bot, dp: Dispatcher, txt: str) -> None:
-    msg = Message(message_id=_next(), date=dt.datetime.now(dt.UTC), chat=CHAT, from_user=TG_USER, text=txt)
+async def send_text(bot: Bot, dp: Dispatcher, txt: str, who: User = TG_USER) -> None:
+    chat = Chat(id=who.id, type="private")
+    msg = Message(message_id=_next(), date=dt.datetime.now(dt.UTC), chat=chat, from_user=who, text=txt)
     await dp.feed_update(bot, Update(update_id=_next(), message=msg))
 
 
-async def press(bot: Bot, dp: Dispatcher, data: str) -> None:
-    msg = Message(message_id=_next(), date=dt.datetime.now(dt.UTC), chat=CHAT, text="…")
-    cb = CallbackQuery(id=str(_next()), from_user=TG_USER, chat_instance="ci", message=msg, data=data)
+async def press(bot: Bot, dp: Dispatcher, data: str, who: User = TG_USER) -> None:
+    chat = Chat(id=who.id, type="private")
+    msg = Message(message_id=_next(), date=dt.datetime.now(dt.UTC), chat=chat, text="…")
+    cb = CallbackQuery(id=str(_next()), from_user=who, chat_instance="ci", message=msg, data=data)
     await dp.feed_update(bot, Update(update_id=_next(), callback_query=cb))
 
 
@@ -280,20 +303,20 @@ async def test_commands_before_start(env):
 # ── 2-bosqich: ovozli tekshiruv ──
 
 
-async def send_voice(bot: Bot, dp: Dispatcher, duration: int = 5) -> None:
+async def send_voice(bot: Bot, dp: Dispatcher, duration: int = 5, who: User = TG_USER) -> None:
     msg = Message(
         message_id=_next(),
         date=dt.datetime.now(dt.UTC),
-        chat=CHAT,
-        from_user=TG_USER,
+        chat=Chat(id=who.id, type="private"),
+        from_user=who,
         voice=Voice(file_id=f"V{_next()}", file_unique_id="vu", duration=duration),
     )
     await dp.feed_update(bot, Update(update_id=_next(), message=msg))
 
 
-async def onboarded_user(sm, learned_due: list[int] | None = None) -> None:
+async def onboarded_user(sm, learned_due: list[int] | None = None, who: User = TG_USER) -> None:
     async with sm() as s:
-        u = await repo.get_or_create_user(s, 42, "Anvar", None)
+        u = await repo.get_or_create_user(s, who.id, who.first_name, None)
         u.onboarded, u.start_surah, u.direction, u.timezone = True, 78, "backward", "Asia/Tashkent"
         await s.flush()
         today = repo.local_today(u)
@@ -419,3 +442,125 @@ async def test_sura_browser(env):
     ]
     await press(bot, dp, button(fake, "Eshitish"))
     assert isinstance(fake.sent()[-1], SendAudio)
+
+
+# ── 3-bosqich: statistika, mashq, guruhlar, admin ──
+
+STUDENT = User(id=77, is_bot=False, first_name="Shogird")
+
+
+def sent_to(fake: FakeSession, chat_id: int) -> list[str]:
+    return [
+        r.text if isinstance(r, SendMessage) else (r.caption or "<audio>")
+        for r in fake.sent()
+        if int(r.chat_id) == chat_id
+    ]
+
+
+async def test_progress_tajweed_stats_and_practice(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm, learned_due=[5673, 5674])
+    # ikki oyatni o'qib, g'unna xatosi bilan natija olamiz
+    env.service["status"] = "warning"
+    orig = env.service.copy()
+
+    for ref in ("78:1", "78:2"):
+        await send_text(bot, dp, f"/tekshir {ref}")
+        await send_voice(bot, dp)
+    async with sm() as s:
+        # soxta servis remarks bermaydi — statistikani to'g'ridan-to'g'ri yozamiz
+        await s.execute(text('update recitation_attempts set rule_errors = \'{"gunna": 3, "soz_tushgan": 2}\''))
+        await s.commit()
+    assert orig["status"] == "warning"
+
+    await send_text(bot, dp, "/progress")
+    msg = texts(fake)[-1]
+    assert "Tajvid (oxirgi 30 kun)" in msg and "Gʻunnada koʻp adashyapsiz — 6 marta" in msg
+    assert "Tushib qolgan" not in msg  # so'z tushishi tajvid statistikasiga kirmaydi
+    await press(bot, dp, button(fake, "Mashq: Gʻunna"))
+    joined = "\n".join(texts(fake)[-2:])
+    assert "Gʻunna</b> mashqi: 2 ta oyat" in joined and "(1/2)" in joined
+    env.service["status"] = "ok"
+    await send_voice(bot, dp)
+    assert "1/2-boʻlak qabul qilindi" in "\n".join(texts(fake)[-2:])
+    await send_voice(bot, dp)
+    assert texts(fake)[-1].startswith("📖 An-Naba, 1 – 2")
+
+
+async def test_practice_without_errors(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm, learned_due=[5673])
+    await press(bot, dp, "pr:qalqala")
+    ans = [r for r in fake.requests if isinstance(r, AnswerCallbackQuery)][-1]
+    assert ans.show_alert and "xato topilmadi" in ans.text
+
+
+async def test_teacher_student_flow(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)  # ustoz (42)
+    await send_text(bot, dp, "/guruh_yarat")
+    await send_text(bot, dp, "Hifz halqasi")
+    created = texts(fake)[-1]
+    assert "«Hifz halqasi» guruhi yaratildi" in created
+    link = next(w for w in created.split() if w.startswith("https://t.me/hifzuzbot?start=g_"))
+    code = link.split("start=")[1]
+
+    # shogird havola orqali keladi (hali sozlanmagan) → qo'shiladi va onboarding boshlanadi
+    await send_text(bot, dp, f"/start {code}", who=STUDENT)
+    student_msgs = sent_to(fake, STUDENT.id)
+    assert "guruhiga shogird sifatida qoʻshildingiz" in student_msgs[0]
+    assert "Assalomu alaykum" in student_msgs[1]
+    assert "Shogird «Hifz halqasi» guruhiga qoʻshildi" in sent_to(fake, 42)[-1]
+    # qayta bosilsa — "allaqachon"
+    await send_text(bot, dp, f"/start {code}", who=STUDENT)
+    assert any("allaqachon" in m for m in sent_to(fake, STUDENT.id)[-3:])
+    await onboarded_user(sm, who=STUDENT)
+
+    # ustoz: ro'yxat → dashboard
+    await send_text(bot, dp, "/guruhlarim")
+    assert "«Hifz halqasi» — ustoz, 1 shogird" in texts(fake)[-1]
+    await press(bot, dp, button(fake, "Hifz halqasi"))
+    dash = "\n".join(sent_to(fake, 42)[-2:])
+    assert "1 shogird" in dash and "<b>Shogird</b>" in dash and "7 kun:" in dash
+
+    # vazifa berish
+    await press(bot, dp, button(fake, "Vazifa berish"))
+    await send_text(bot, dp, "78:1-3 yoddan")
+    assert "Vazifa berildi: An-Naba 1–3" in sent_to(fake, 42)[-1] and "1 ta shogirdga" in sent_to(fake, 42)[-1]
+    notify = sent_to(fake, STUDENT.id)[-1]
+    assert "Ustozdan vazifa" in notify and "An-Naba 1–3" in notify and "yoddan" in notify
+    await send_text(bot, dp, "/vazifalar", who=STUDENT)
+    assert "An-Naba 1–3" in sent_to(fake, STUDENT.id)[-1]
+
+    # shogird vazifani o'qiydi va ustozga yuboradi (faqat o'zi bosganda)
+    await press(bot, dp, "rc:start:5673:f:5673", who=STUDENT)
+    await send_voice(bot, dp, who=STUDENT)
+    assert "📤 Ustozga yuborish" in [t for t, _ in fake.last_markup_buttons()]
+    forwards_before = len([r for r in fake.requests if isinstance(r, ForwardMessage)])
+    await press(bot, dp, button(fake, "Ustozga yuborish"), who=STUDENT)
+    fwd = [r for r in fake.requests if isinstance(r, ForwardMessage)]
+    assert len(fwd) == forwards_before + 1 and int(fwd[-1].chat_id) == 42 and int(fwd[-1].from_chat_id) == STUDENT.id
+    assert "🎙 Shogird: An-Naba, 1 · 100/100" in sent_to(fake, 42)[-1]
+
+    # ustoz bo'lmagan foydalanuvchi dashboardni ocholmaydi
+    await press(bot, dp, "gr:open:1", who=STUDENT)
+    ans = [r for r in fake.requests if isinstance(r, AnswerCallbackQuery)][-1]
+    assert ans.show_alert and "faqat guruh ustozi" in ans.text
+
+    # shogird chiqadi
+    await send_text(bot, dp, "/guruhlarim", who=STUDENT)
+    await press(bot, dp, button(fake, "dan chiqish"), who=STUDENT)
+    async with sm() as s:
+        assert (await s.execute(text("select count(*) from group_members where role='student'"))).scalar() == 0
+
+
+async def test_admin_stats_access(env, monkeypatch):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)
+    monkeypatch.setattr(admin, "get_settings", lambda: SimpleNamespace(admin_tg_id=999, default_timezone="UTC"))
+    await send_text(bot, dp, "/admin_stats")
+    assert "faqat administrator" in texts(fake)[-1]
+    monkeypatch.setattr(admin, "get_settings", lambda: SimpleNamespace(admin_tg_id=42, default_timezone="UTC"))
+    await send_text(bot, dp, "/admin_stats")
+    msg = texts(fake)[-1]
+    assert "Admin statistika" in msg and "Foydalanuvchilar: 1" in msg and "Guruhlar: 0" in msg
