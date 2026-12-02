@@ -44,6 +44,7 @@ def setup_logging(level: str) -> None:
     h.setFormatter(JsonFormatter())
     logging.basicConfig(level=level, handlers=[h], force=True)
     logging.getLogger("aiogram.event").setLevel(logging.WARNING)
+    logging.getLogger("apscheduler").setLevel(logging.WARNING)  # har daqiqalik "job executed" shovqini
 
 
 COMMANDS = [
