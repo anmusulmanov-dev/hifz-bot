@@ -1,6 +1,5 @@
 {
   "disclaimer": "⚠️ Bot — mustaqil mashq uchun yordamchi vosita, ustozning oʻrnini bosmaydi. Oʻqishingizni albatta ustozga eshittiring.",
-
   "start.welcome": [
     "Assalomu alaykum, {name}! 👋",
     "",
@@ -14,7 +13,6 @@
     "Keling, 1 daqiqada sozlab olamiz."
   ],
   "start.welcome_back": "Xush kelibsiz, {name}! Bugungi dars uchun /bugun, takror uchun /takror, sozlamalar uchun /sozlamalar.",
-
   "onb.start_q": "<b>1/6.</b> Qayerdan boshlaymiz?",
   "onb.start_juz30": "📗 30-pora (Nabaʼdan, orqadan oldinga)",
   "onb.start_fatiha": "📖 Fotihadan (boshidan oxiriga)",
@@ -54,7 +52,6 @@
   "onb.start_now": "🚀 Hozir boshlaymiz",
   "onb.later": "⏰ Keyinroq",
   "onb.later_ok": "Yaxshi! Eslatma {time} da keladi. Istalgan vaqtda /bugun.",
-
   "tr.latn": "Muhammad Sodiq Muhammad Yusuf (lotin)",
   "tr.cyrl": "Alouddin Mansur (kirill)",
   "tr.none": "Koʻrsatilmasin",
@@ -69,14 +66,12 @@
   "cancelled": "Bekor qilindi.",
   "need_start": "Avval /start bosib sozlab oling.",
   "error.generic": "Kechirasiz, xatolik yuz berdi. Birozdan soʻng qayta urinib koʻring.",
-
   "today.summary": "📅 Bugun: <b>{new}</b> ta yangi oyat + <b>{reviews}</b> ta takror.",
   "today.start": "▶️ Boshlash",
   "today.nothing": "🎉 Bugungi reja bajarildi! Ertaga davom etamiz. Xohlasangiz /takror yoki /progress.",
   "today.reviews_first": "Avval takrorlar ({n} ta), keyin yangi dars.",
   "today.new_start": "📖 Yangi dars: {n} ta oyat.",
   "today.quran_done": "Siz Qurʼonning barcha oyatlarini yodlaganlar roʻyxatiga qoʻshdingiz! Endi faqat takror. 🤲",
-
   "card.header": "<b>{surah}, {ayah}</b> · {page}-sahifa · {juz}-pora",
   "card.btn_repeat": "🔁 Takror ×{n}",
   "card.btn_learned": "✅ Yodladim",
@@ -88,10 +83,8 @@
   "card.part_of_bismillah": "(Sura boshidagi basmala oyatga kirmaydi)",
   "audio.unavailable": "🔇 Audio hozircha yuklab boʻlmadi, keyinroq urinib koʻring.",
   "audio.preparing": "⏳ Audio tayyorlanmoqda…",
-
   "link.intro": "🔗 <b>Bogʻlab yodlash.</b> Bugungi oyatlarni birga eshiting va hammasini yoddan birga oʻqib koʻring:",
   "link.caption": "🔗 {range}",
-
   "review.card": [
     "🔁 <b>Takror {i}/{n}</b> · {surah}, {ayah}",
     "",
@@ -108,7 +101,6 @@
   "review.done": "✅ Bugungi takrorlar tugadi.",
   "review.none": "Bugun takrorlanadigan oyat yoʻq. 👍",
   "review.limit": "Bugungi takror limiti ({limit} ta) tugadi. Qolganlari ertaga.",
-
   "progress.title": "📊 <b>Progress</b>",
   "progress.learned": "Yodlangan: <b>{learned}</b> oyat — Qurʼonning {pct}%",
   "progress.juz": "Joriy pora ({juz}-pora): {done}/{total} ({pct}%)",
@@ -118,7 +110,6 @@
   "progress.surah_line": "{icon} {name} — {done}/{total}",
   "progress.more": "… va yana {n} ta sura",
   "progress.empty": "Hali yodlangan oyat yoʻq. /bugun bilan boshlang!",
-
   "settings.title": "⚙️ <b>Sozlamalar</b>",
   "settings.summary": [
     "• Kunlik hajm: {daily} ta oyat",
@@ -150,17 +141,20 @@
   "settings.reset_done": "♻️ Progress nolga tushirildi.",
   "dir.backward": "orqadan oldinga (30 → 1-pora)",
   "dir.forward": "boshidan oxiriga (1 → 114)",
-
   "help.text": [
     "ℹ️ <b>Hifz — yordam</b>",
     "",
     "/bugun — bugungi dars (avval takror, keyin yangi oyatlar)",
     "/takror — faqat takrorlar",
+    "/tekshir 2:255 — istalgan oyatni oʻqib tekshirish (takrorga taʼsir qilmaydi)",
+    "/sura — sura va oyatni ochish, eshitish, tekshirish",
     "/progress — statistika va streak",
     "/sozlamalar — sozlamalar",
     "/malumotlarimni_ochir — barcha maʼlumotlaringizni oʻchirish",
     "",
     "<b>Qanday ishlaydi:</b> yangi oyatni eshitib, takror audiosi bilan yodlang va «✅ Yodladim» bosing. Bot uni ertaga, keyin 3, 7 kundan soʻng va hokazo oraliqlarda takrorlatadi. Takrorda oyat boshi koʻrsatiladi — davomini yoddan ayting va oʻzingizni baholang.",
+    "",
+    "<b>Ovozli tekshiruv:</b> 🎙 tugmasini bosing va oyatni ovozli xabar qilib yuboring. Bot soʻzma-soʻz koʻrsatadi: ✅ toʻgʻri · ⚠️ ehtimoliy tajvid xatosi · ❌ aniq xato yoki tushib qolgan soʻz. Takrorda natija avtomatik baho boʻladi.",
     "",
     "{disclaimer}",
     "",
@@ -170,12 +164,60 @@
     "• Audio: <a href=\"https://everyayah.com\">everyayah.com</a>",
     "• Tajvid modeli: HisnLabs Tajweed v2 (Apache-2.0)"
   ],
-
   "delete.confirm": "⚠️ Barcha maʼlumotlaringiz (sozlamalar, progress, statistika) butunlay oʻchiriladi. Bu amalni qaytarib boʻlmaydi. Davom etamizmi?",
   "delete.yes": "Ha, hammasini oʻchir",
   "delete.done": "🗑 Maʼlumotlaringiz oʻchirildi. Qaytadan boshlash uchun /start.",
-
   "remind.morning": "🌅 Assalomu alaykum! {summary}",
   "remind.evening_streak": "🌙 Streakʼingiz {streak} kun — bugun 1 ta takror ham yetadi. /takror",
-  "remind.evening": "🌙 Bugun hali mashq qilmadingiz. 5 daqiqa ham foydali — /bugun"
+  "remind.evening": "🌙 Bugun hali mashq qilmadingiz. 5 daqiqa ham foydali — /bugun",
+  "recite.btn": "🎙 Oʻqib tekshirish",
+  "recite.btn_again": "🔁 Qayta oʻqish",
+  "recite.btn_listen": "🔊 Qorini eshitish",
+  "recite.btn_next": "➡️ Keyingisi",
+  "review.btn_recite": "🎙 Oʻqib yuboring",
+  "link.btn_recite": "🎙 Hammasini birga oʻqish",
+  "recite.prompt": "🎙 <b>{title}</b>\nOyatni yoddan oʻqib, <b>ovozli xabar</b> yuboring (30 soniyagacha).",
+  "recite.prompt_part": [
+    "🎙 <b>{title}</b> — {i}/{n}-boʻlak:",
+    "",
+    "<b>{text}</b>",
+    "",
+    "Shu boʻlakni ovozli xabar qilib yuboring."
+  ],
+  "recite.prompt_ayah": [
+    "🎙 <b>{title}</b> ({i}/{n})",
+    "",
+    "Shu oyatni ovozli xabar qilib yuboring."
+  ],
+  "recite.too_long_split": "⏱ Ovoz 30 soniyadan uzun. Boʻlaklab oʻqing — har birini alohida yuboring.",
+  "recite.too_long": "⏱ Ovoz 30 soniyadan uzun. Qisqaroq qilib qayta yuboring.",
+  "recite.checking": "🔎 Tekshirilmoqda…",
+  "recite.unavailable": "⚠️ Tekshiruv vaqtincha ishlamayapti. Oʻzingizni qoʻlda baholang:",
+  "recite.unavailable_free": "⚠️ Tekshiruv vaqtincha ishlamayapti. Birozdan soʻng qayta urinib koʻring.",
+  "recite.rejected.audio_empty": "🔇 Ovoz eshitilmadi. Jimroq joyda, telefonni yaqinroq tutib qayta yuboring.",
+  "recite.rejected.audio_too_long": "⏱ Ovoz 30 soniyadan uzun. Qisqaroq qilib qayta yuboring.",
+  "recite.rejected.audio_invalid": "Bu audioni oʻqib boʻlmadi. Telegram ovozli xabari (🎙) yuboring.",
+  "recite.rejected.unknown_ayah": "Bu oyat topilmadi.",
+  "recite.busy": "⏳ Oldingi tekshiruv hali tugamadi, biroz kuting.",
+  "recite.no_state": "Qaysi oyatni tekshiramiz? Darsdagi 🎙 tugmasini bosing yoki /tekshir 2:255 yozing.",
+  "recite.result_title": "📖 {title} · Natija: <b>{score}/100</b>",
+  "recite.sum_tajweed": "Tajvid: {n} ta ehtimoliy xato",
+  "recite.sum_hifz": "Hifz: {text}",
+  "recite.sum_missing": "{n} ta soʻz tushib qolgan",
+  "recite.sum_errors": "{n} ta aniq xato",
+  "recite.sum_hifz_ok": "xato yoʻq",
+  "recite.disclaimer": "Avtomatik tekshiruv xato qilishi mumkin, shubhali joyni qori audiosi bilan solishtiring.",
+  "recite.part_done": "✔️ {i}/{n}-boʻlak qabul qilindi ({score}/100).",
+  "recite.graded": "{icon} Baho: {label} · keyingi takror {days} kundan keyin ({date}).",
+  "recite.info_btn": "ℹ️ {name}",
+  "grade.good": "Bildim",
+  "grade.hard": "Qiynaldim",
+  "grade.fail": "Adashdim",
+  "free.tekshir_usage": "Foydalanish: <code>/tekshir 2:255</code> (sura:oyat)",
+  "free.not_found": "Bunday oyat yoʻq. Masalan: <code>/tekshir 112:1</code>",
+  "free.ayah_ask": "<b>{surah}</b> ({count} oyat). Oyat raqamini yozing:",
+  "free.btn_listen": "🔊 Eshitish",
+  "free.btn_prev": "◀️ Oldingi",
+  "free.btn_next": "Keyingi ▶️",
+  "free.choose_surah": "📖 Surani tanlang ({page}/{pages}):"
 }

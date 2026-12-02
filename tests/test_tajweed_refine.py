@@ -80,3 +80,30 @@ def test_short_words_not_judged_by_skeleton():
     out = refine([_word(0), _word(1)], spans, expected, "", b)
     assert out[0]["ok"] is True
     assert out[1]["ok"] is False
+
+
+def test_drops_cross_word_note_when_word_itself_heard():
+    # Opus ovozda: ٱلْعَـٰلَمِينَ ning oxirgi ن si ham qo'shilib, keyingi (tushgan) so'zlar bilan bitta izohga tushgan
+    parts = ["لعَاالَمِۦۦنَ", "ررَحمَاانِ", "مَاالِكِ"]
+    spans, expected = _spans(parts)
+    z0 = spans[0][1]
+    heard = expected[: z0 - 2] + parts[2]
+    b = [0] * (len(expected) + 1)
+    for i in range(z0 + 1):
+        b[i] = min(i, z0 - 2)
+    for i in range(z0, spans[1][1] + 1):
+        b[i] = z0 - 2
+    for i in range(spans[2][0], len(expected) + 1):
+        b[i] = z0 - 2 + (i - spans[2][0])
+    dropped = {
+        "rule": "dropped",
+        "severity": "jali",
+        "expected": expected[z0 - 2 : spans[1][1]],
+        "heard": "",
+        "pos": z0 - 2,
+        "msg": {"en": "a sound was dropped"},
+    }
+    out = refine([_word(0, [dropped]), _word(1), _word(2)], spans, expected, heard, b)
+    assert out[0]["ok"] is True
+    assert out[1]["notes"][0]["rule"] == "word"
+    assert out[2]["ok"] is True

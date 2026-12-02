@@ -287,3 +287,50 @@ async def save_file_id(session: AsyncSession, reciter: str, ayah_id: int, repeat
 async def reminder_candidates(session: AsyncSession) -> list[User]:
     q = select(User).where(User.is_active.is_(True), User.onboarded.is_(True))
     return list((await session.scalars(q)).all())
+
+
+# ── Ovozli tekshiruv ──
+
+
+async def get_ayahs(session: AsyncSession, ids: list[int]) -> dict[int, Ayah]:
+    rows = (await session.scalars(select(Ayah).where(Ayah.id.in_(ids)))).all()
+    return {a.id: a for a in rows}
+
+
+async def ayah_id_of(session: AsyncSession, surah: int, ayah: int) -> int | None:
+    return await session.scalar(select(Ayah.id).where(Ayah.surah_id == surah, Ayah.ayah_number == ayah))
+
+
+async def save_attempt(session: AsyncSession, user: User, result: dict, part_index: int | None, today: dt.date) -> None:
+    """Natija JSON saqlanadi; ovozning o'zi hech qachon saqlanmaydi."""
+    words = result.get("words", [])
+    by_ayah: dict[int, list[dict]] = {}
+    for w in words:
+        by_ayah.setdefault(int(w.get("ayah_id", result["ayah_id"])), []).append(w)
+    for aid, ws in by_ayah.items():
+        rules: dict[str, int] = {}
+        for w in ws:
+            for r in w.get("remarks") or []:
+                rules[r["rule"]] = rules.get(r["rule"], 0) + 1
+        session.add(
+            RecitationAttempt(
+                user_id=user.id,
+                ayah_id=aid,
+                part_index=part_index,
+                duration_sec=float(result.get("duration_sec", 0)),
+                score=_score(ws),
+                words=ws,
+                rule_errors=rules,
+            )
+        )
+    await _bump_log(session, user.id, today, "recite_count")
+
+
+def _score(words: list[dict]) -> int:
+    w = {"ok": 1.0, "warning": 0.5}
+    return round(100 * sum(w.get(x.get("status"), 0.0) for x in words) / len(words)) if words else 0
+
+
+async def is_due(session: AsyncSession, user_id: int, ayah_id: int, today: dt.date) -> bool:
+    row = await session.get(UserAyah, (user_id, ayah_id))
+    return row is not None and row.due_date <= today

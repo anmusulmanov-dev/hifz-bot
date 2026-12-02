@@ -172,7 +172,11 @@ async def send_link(
         except audio.AudioUnavailable:
             await bot.send_message(chat_id, t("audio.unavailable"))
             return
-        await bot.send_audio(chat_id, BufferedInputFile(data, "link.mp3"), caption=caption, title=caption)
+        contiguous = group == list(range(group[0], group[0] + len(group)))
+        markup = ikb.link_recite(group[0], group[-1]) if contiguous else None
+        await bot.send_audio(
+            chat_id, BufferedInputFile(data, "link.mp3"), caption=caption, title=caption, reply_markup=markup
+        )
 
 
 async def remember_learned(state: FSMContext, user: User, ayah_id: int) -> None:

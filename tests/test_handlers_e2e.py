@@ -9,27 +9,31 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import subprocess
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.methods import SendAudio, SendMessage, TelegramMethod
-from aiogram.types import Audio, CallbackQuery, Chat, Message, Update, User
+from aiogram.methods import AnswerCallbackQuery, GetFile, SendAudio, SendMessage, TelegramMethod
+from aiogram.types import Audio, CallbackQuery, Chat, File, Message, Update, User, Voice
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from bot.db import repo
-from bot.db.models import Ayah, Base, Surah
+from bot.db.models import Ayah, Base, Surah, UserAyah
 from bot.db.session import make_sessionmaker
 from bot.handlers import help as help_h
-from bot.handlers import lesson, progress, settings, start
+from bot.handlers import lesson, progress, recite, settings, start
 from bot.middlewares import DbMiddleware
 from bot.services import audio
+from bot.services import tajweed_client as tc
 
 URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
@@ -51,7 +55,9 @@ class FakeSession(BaseSession):
         self._id += 1
         now = dt.datetime.now(dt.UTC)
         if isinstance(method, SendMessage):
-            return Message(message_id=self._id, date=now, chat=CHAT, text=method.text, reply_markup=method.reply_markup)
+            return Message(
+                message_id=self._id, date=now, chat=CHAT, text=method.text, reply_markup=method.reply_markup
+            ).as_(bot)
         if isinstance(method, SendAudio):
             return Message(
                 message_id=self._id,
@@ -60,11 +66,13 @@ class FakeSession(BaseSession):
                 caption=method.caption,
                 audio=Audio(file_id=f"F{self._id}", file_unique_id=f"U{self._id}", duration=5),
                 reply_markup=method.reply_markup,
-            )
+            ).as_(bot)
+        if isinstance(method, GetFile):
+            return File(file_id=method.file_id, file_unique_id="u", file_path="voice/file_1.oga")
         return True
 
-    async def stream_content(self, *a: Any, **kw: Any):  # pragma: no cover
-        yield b""
+    async def stream_content(self, *a: Any, **kw: Any):
+        yield b"OggS-fake-voice"
 
     async def close(self) -> None:
         pass
@@ -109,7 +117,7 @@ async def env(monkeypatch):
                     juz=juz,
                     hizb=1,
                     page=582,
-                    parts=None,
+                    parts=[[0, 2], [2, 3]] if aid == 5674 else None,
                 )
             )
         await s.commit()
@@ -127,15 +135,36 @@ async def env(monkeypatch):
 
     monkeypatch.setattr(audio, "fetch_mp3", fake_mp3)
 
+    # soxta tajvid servisi: so'ralgan so'zlar oralig'i bo'yicha javob; service["down"] = True — ishlamaydi
+    service: dict[str, Any] = {"down": False, "calls": [], "status": "ok"}
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if service["down"]:
+            raise httpx.ConnectError("refused", request=req)
+        body = req.content.decode(errors="ignore")
+        fields = dict(re.findall(r'name="(\w+)"\r\n\r\n([^\r]*)\r\n', body))
+        service["calls"].append(fields)
+        aid = int(fields["ayah_id"])
+        ws, we = int(fields.get("word_start", 0)), int(fields.get("word_end", 3))
+        words = [
+            {"index": i, "ayah_id": aid, "text": f"w{i}", "status": service["status"], "remarks": []}
+            for i in range(ws, we)
+        ]
+        payload = {"ayah_id": aid, "duration_sec": 4.0, "score": 100, "words": words, "rule_errors": {}}
+        return httpx.Response(200, json=payload)
+
+    tc.set_client(httpx.AsyncClient(base_url="http://tajweed:8000", transport=httpx.MockTransport(handle)))
+
     fake = FakeSession()
     bot = Bot("123456:TEST", session=fake, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage())
     dp["quran"] = quran
     dp.update.outer_middleware(DbMiddleware(sm))
-    routers = (start.router, lesson.router, progress.router, settings.router, help_h.router)
+    routers = (start.router, lesson.router, progress.router, settings.router, help_h.router, recite.router)
     for r in routers:
         dp.include_router(r)
-    yield bot, dp, fake, sm
+    yield SimpleNamespace(bot=bot, dp=dp, fake=fake, sm=sm, service=service)
+    tc.set_client(None)
     for r in routers:  # modul darajasidagi routerlarni keyingi test uchun ajratish
         r._parent_router = None
     await engine.dispose()
@@ -173,7 +202,7 @@ def texts(fake: FakeSession) -> list[str]:
 
 
 async def test_onboarding_to_first_lesson(env):
-    bot, dp, fake, sm = env
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
 
     await send_text(bot, dp, "/start")
     assert "Assalomu alaykum, Anvar" in texts(fake)[0] and "ustozning oʻrnini bosmaydi" in texts(fake)[0]
@@ -204,7 +233,7 @@ async def test_onboarding_to_first_lesson(env):
     assert "An-Naba, 1" in tail[0] and "Tarjima 78:1" in tail[0] and "Translit" not in tail[0]
     assert isinstance(fake.sent()[-1], SendAudio)
     buttons_of_card = fake.last_markup_buttons()
-    assert [t for t, _ in buttons_of_card] == ["🔁 Takror ×5", "✅ Yodladim", "➡️ Keyingisi"]
+    assert [t for t, _ in buttons_of_card] == ["🔁 Takror ×5", "🎙 Oʻqib tekshirish", "✅ Yodladim", "➡️ Keyingisi"]
 
     # Takror ×5: audio yasaladi va file_id (repeat=5) keshlanadi
     await press(bot, dp, button(fake, "Takror ×5"))
@@ -233,7 +262,7 @@ async def test_onboarding_to_first_lesson(env):
 
 
 async def test_delete_my_data(env):
-    bot, dp, fake, sm = env
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
     await send_text(bot, dp, "/start")
     await send_text(bot, dp, "/malumotlarimni_ochir")
     await press(bot, dp, button(fake, "hammasini"))
@@ -242,7 +271,151 @@ async def test_delete_my_data(env):
 
 
 async def test_commands_before_start(env):
-    bot, dp, fake, _ = env
+    bot, dp, fake = env.bot, env.dp, env.fake
     for cmd in ("/bugun", "/takror", "/progress", "/sozlamalar"):
         await send_text(bot, dp, cmd)
         assert "/start" in texts(fake)[-1]
+
+
+# ── 2-bosqich: ovozli tekshiruv ──
+
+
+async def send_voice(bot: Bot, dp: Dispatcher, duration: int = 5) -> None:
+    msg = Message(
+        message_id=_next(),
+        date=dt.datetime.now(dt.UTC),
+        chat=CHAT,
+        from_user=TG_USER,
+        voice=Voice(file_id=f"V{_next()}", file_unique_id="vu", duration=duration),
+    )
+    await dp.feed_update(bot, Update(update_id=_next(), message=msg))
+
+
+async def onboarded_user(sm, learned_due: list[int] | None = None) -> None:
+    async with sm() as s:
+        u = await repo.get_or_create_user(s, 42, "Anvar", None)
+        u.onboarded, u.start_surah, u.direction, u.timezone = True, 78, "backward", "Asia/Tashkent"
+        await s.flush()
+        today = repo.local_today(u)
+        for aid in learned_due or []:
+            s.add(
+                UserAyah(
+                    user_id=u.id,
+                    ayah_id=aid,
+                    status="learning",
+                    interval_days=1,
+                    ease=2.5,
+                    due_date=today,
+                    reps=0,
+                    lapses=0,
+                )
+            )
+        await s.commit()
+
+
+async def test_free_check_with_voice(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)
+    await send_text(bot, dp, "/tekshir 78:1")
+    assert "An-Naba, 1" in texts(fake)[-1] and "ovozli xabar" in texts(fake)[-1]
+    await send_voice(bot, dp)
+    result = texts(fake)[-1]
+    assert result.startswith("📖 An-Naba, 1 · Natija: <b>100/100</b>")
+    assert "✅ عَمَّ  ✅ يَتَسَآءَلُونَ  ✅ 78:1" in result  # bazadagi (Tanzil) so'zlar ko'rsatiladi
+    assert "Hifz: xato yoʻq" in result
+    assert [t for t, _ in fake.last_markup_buttons()][:2] == ["🔁 Qayta oʻqish", "🔊 Qorini eshitish"]
+    assert env.service["calls"][-1]["ayah_id"] == "5673"
+    async with sm() as s:
+        assert (await s.execute(text("select count(*) from recitation_attempts"))).scalar() == 1
+        assert (await s.execute(text("select recite_count from daily_log"))).scalar() == 1
+    # holat tozalandi: yana ovoz yuborilsa — ko'rsatma
+    await send_voice(bot, dp)
+    assert "Qaysi oyatni" in texts(fake)[-1]
+
+
+async def test_review_voice_sets_srs_grade_once(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm, learned_due=[5673])
+    await send_text(bot, dp, "/takror")
+    assert "Takror 1/1" in texts(fake)[-1]
+    await press(bot, dp, button(fake, "Oʻqib yuboring"))
+    await send_voice(bot, dp)
+    assert "Baho: Bildim" in texts(fake)[-1] and "3 kundan keyin" in texts(fake)[-1]
+    async with sm() as s:
+        row = await s.get(UserAyah, (1, 5673))
+        assert row.interval_days == 3 and row.last_result == "good"
+    # qayta o'qish SRS'ni ikkinchi marta o'zgartirmaydi
+    env.service["status"] = "missing"
+    await press(bot, dp, button(fake, "Qayta"))
+    await send_voice(bot, dp)
+    assert "Baho" not in texts(fake)[-1] and "3 ta soʻz tushib qolgan" in texts(fake)[-1]
+    async with sm() as s:
+        assert (await s.get(UserAyah, (1, 5673))).interval_days == 3
+    await press(bot, dp, button(fake, "Keyingisi"))
+    assert "takrorlar tugadi" in texts(fake)[-1]
+
+
+async def test_long_voice_is_split_into_parts(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)
+    await send_text(bot, dp, "/tekshir 78:2")
+    await send_voice(bot, dp, duration=45)
+    joined = "\n".join(texts(fake)[-2:])
+    assert "30 soniyadan uzun" in joined and "1/2-boʻlak" in joined and "عَمَّ يَتَسَآءَلُونَ" in joined
+    assert env.service["calls"] == []  # uzun ovoz servisga yuborilmadi
+    await send_voice(bot, dp)
+    assert "1/2-boʻlak qabul qilindi" in "\n".join(texts(fake)[-2:])
+    await send_voice(bot, dp)
+    final = texts(fake)[-1]
+    assert final.startswith("📖 An-Naba, 2 · Natija: <b>100/100</b>") and final.count("✅") == 3
+    calls = env.service["calls"]
+    assert [(c["word_start"], c["word_end"], c["part_index"]) for c in calls] == [("0", "2", "0"), ("2", "3", "1")]
+    async with sm() as s:
+        assert (await s.execute(text("select count(*) from recitation_attempts"))).scalar() == 2
+
+
+async def test_service_down_falls_back_to_manual(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm, learned_due=[5673])
+    env.service["down"] = True
+    await send_text(bot, dp, "/takror")
+    await press(bot, dp, button(fake, "Oʻqib yuboring"))
+    await send_voice(bot, dp)
+    joined = "\n".join(texts(fake)[-3:])
+    assert "vaqtincha ishlamayapti" in joined
+    assert [t for t, _ in fake.last_markup_buttons()][:3] == ["✅ Bildim", "🤏 Qiynaldim", "❌ Adashdim"]
+    await press(bot, dp, button(fake, "Qiynaldim"))
+    async with sm() as s:
+        assert (await s.get(UserAyah, (1, 5673))).last_result == "hard"
+    # yangi dars rejimida ham bot qulamaydi
+    await press(bot, dp, "rc:start:5674:l:0")
+    await send_voice(bot, dp)
+    assert "vaqtincha ishlamayapti" in texts(fake)[-1]
+    assert "✅ Yodladim" in [t for t, _ in fake.last_markup_buttons()]
+
+
+async def test_info_button_and_voice_without_state(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)
+    await send_voice(bot, dp)
+    assert "Qaysi oyatni" in texts(fake)[-1]
+    await press(bot, dp, "if:gunna")
+    ans = [r for r in fake.requests if isinstance(r, AnswerCallbackQuery)][-1]
+    assert ans.show_alert and "Gʻunna" in ans.text
+
+
+async def test_sura_browser(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)
+    await send_text(bot, dp, "/sura")
+    await press(bot, dp, "sp:free:3:78")
+    await send_text(bot, dp, "2")
+    assert "An-Naba, 2" in texts(fake)[-1]
+    assert [t for t, _ in fake.last_markup_buttons()] == [
+        "🔊 Eshitish",
+        "🎙 Oʻqib tekshirish",
+        "◀️ Oldingi",
+        "Keyingi ▶️",
+    ]
+    await press(bot, dp, button(fake, "Eshitish"))
+    assert isinstance(fake.sent()[-1], SendAudio)

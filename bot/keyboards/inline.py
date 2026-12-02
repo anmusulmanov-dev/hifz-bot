@@ -43,6 +43,22 @@ class Setting(CallbackData, prefix="st"):
     value: str = ""
 
 
+class Recite(CallbackData, prefix="rc"):
+    action: str  # start | again | listen | next
+    ayah: int
+    mode: str  # l (yangi dars) | r (takror) | f (erkin) | k (bog'lash)
+    to: int = 0  # bog'lash: oxirgi oyat
+
+
+class Info(CallbackData, prefix="if"):
+    rule: str
+
+
+class Free(CallbackData, prefix="fr"):
+    action: str  # show | listen
+    ayah: int
+
+
 class Confirm(CallbackData, prefix="cf"):
     what: str  # delete | reset
     yes: bool
@@ -163,7 +179,10 @@ def today_start() -> InlineKeyboardMarkup:
 def new_card(ayah_id: int, repeat: int) -> InlineKeyboardMarkup:
     return kb(
         [
-            [(t("card.btn_repeat", n=repeat), Lesson(action="repeat", ayah=ayah_id).pack())],
+            [
+                (t("card.btn_repeat", n=repeat), Lesson(action="repeat", ayah=ayah_id).pack()),
+                (t("recite.btn"), Recite(action="start", ayah=ayah_id, mode="l").pack()),
+            ],
             [
                 (t("card.btn_learned"), Lesson(action="learned", ayah=ayah_id).pack()),
                 (t("card.btn_next"), Lesson(action="next", ayah=ayah_id).pack()),
@@ -173,7 +192,12 @@ def new_card(ayah_id: int, repeat: int) -> InlineKeyboardMarkup:
 
 
 def review_hidden(ayah_id: int) -> InlineKeyboardMarkup:
-    return kb([[(t("review.btn_show"), Review(action="show", ayah=ayah_id).pack())]])
+    return kb(
+        [
+            [(t("review.btn_recite"), Recite(action="start", ayah=ayah_id, mode="r").pack())],
+            [(t("review.btn_show"), Review(action="show", ayah=ayah_id).pack())],
+        ]
+    )
 
 
 def review_grade(ayah_id: int) -> InlineKeyboardMarkup:
@@ -213,3 +237,50 @@ def confirm(what: str, yes_text: str) -> InlineKeyboardMarkup:
     return kb(
         [[(yes_text, Confirm(what=what, yes=True).pack()), (t("btn.cancel"), Confirm(what=what, yes=False).pack())]]
     )
+
+
+# ── Ovozli tekshiruv ──
+
+
+def recite_result(
+    ayah_id: int, mode: str, to: int, rules: list[str], rule_names: dict[str, str]
+) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            (t("recite.btn_again"), Recite(action="again", ayah=ayah_id, mode=mode, to=to).pack()),
+            (t("recite.btn_listen"), Recite(action="listen", ayah=ayah_id, mode=mode, to=to).pack()),
+        ]
+    ]
+    if mode == "l":
+        rows.append(
+            [
+                (t("card.btn_learned"), Lesson(action="learned", ayah=ayah_id).pack()),
+                (t("card.btn_next"), Lesson(action="next", ayah=ayah_id).pack()),
+            ]
+        )
+    elif mode in ("r", "k"):
+        rows.append([(t("recite.btn_next"), Recite(action="next", ayah=ayah_id, mode=mode, to=to).pack())])
+    info = [(t("recite.info_btn", name=rule_names.get(r, r)), Info(rule=r).pack()) for r in rules]
+    rows.extend(info[i : i + 2] for i in range(0, len(info), 2))
+    return kb(rows)
+
+
+def link_recite(first: int, last: int) -> InlineKeyboardMarkup:
+    return kb([[(t("link.btn_recite"), Recite(action="start", ayah=first, mode="k", to=last).pack())]])
+
+
+def free_card(ayah_id: int, has_prev: bool, has_next: bool) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            (t("free.btn_listen"), Free(action="listen", ayah=ayah_id).pack()),
+            (t("recite.btn"), Recite(action="start", ayah=ayah_id, mode="f").pack()),
+        ]
+    ]
+    nav = []
+    if has_prev:
+        nav.append((t("free.btn_prev"), Free(action="show", ayah=ayah_id - 1).pack()))
+    if has_next:
+        nav.append((t("free.btn_next"), Free(action="show", ayah=ayah_id + 1).pack()))
+    if nav:
+        rows.append(nav)
+    return kb(rows)

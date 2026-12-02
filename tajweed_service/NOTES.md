@@ -76,15 +76,23 @@ Ball: `100 * (ok + 0.5 * warning) / so'zlar` (TZ 7).
    1:3 matni: `ٱلرَّحِيمِ` ← `ۦۦن`). `parse.refine()` undoshlar skeletini solishtiradi: o'xshashlik < 0.5 bo'lsa → missing.
    Buning uchun `imam._boundaries()` (ichki funksiya) chaqiriladi — reviziya qattiq belgilangani shu sababli ham muhim.
 2. **Qo'shni so'zga o'tgan "tovush tushdi".** Bir necha so'zni qamragan o'chirish birinchi so'zga yoziladi; so'zning
-   o'z qismida undosh bo'lmasa izoh olib tashlanadi.
+   o'z qismida undosh bo'lmasa yoki so'zning o'zi deyarli to'liq eshitilgan bo'lsa (undoshlar ≥ 0.75) izoh olib
+   tashlanadi. (2-bosqich: Telegram'ga xos OGG/Opus ovozda `ٱلْعَـٰلَمِينَ` ning oxirgi ن si ham tushgan 1:3 so'zlari
+   bilan bitta izohga tushardi.)
 3. **Takror (ibtido).** Bir indeksdagi bir nechta yozuvdan eng yaxshisi olinadi (o'zi tuzatgan so'z xato emas).
 
-## Matn manbai
+## Matn manbai va so'rov parametrlari
 
 Servis so'zlarni `quran_transcript.Aya(s, a).get().uthmani` dan oladi (engine fonetizatori aynan shu imloni kutadi).
-Bot `text` maydonini yuborsa (oyat bo'lagi), shu ishlatiladi — bo'laklar shu matn so'zlari bo'yicha kesilishi kerak;
-`word_offset` natijadagi indekslarni butun oyat bo'yicha suradi. quran-transcript matnida vaqf belgilari yo'q;
-Tanzil Uthmani bilan so'zma-so'z mosligini 1-bosqichda import paytida tekshiramiz.
+Tanzil Uthmani (botdagi matn) bilan so'zlar soni 6236 oyatning barchasida bir xil (2–114 suralar 1-oyatidagi Tanzil
+qo'shgan basmala chiqarib tashlansa) — 1-bosqichda import paytida tekshirilgan. Shuning uchun bot so'z *indekslarini*
+yuboradi, matnni emas:
+
+- `word_start`, `word_end` — oyat bo'lagi (`[start, end)`, bitta oyat), natijada indekslar butun oyat bo'yicha;
+- `ayah_to` — `ayah_id..ayah_to` oyatlarini bitta ovozda tekshirish (bog'lab yodlash, ko'pi bilan 10 oyat);
+  har so'zda `ayah_id` va oyat ichidagi `index` qaytadi.
+
+Botda so'zlar ko'rsatilganda Tanzil matni (`ayahs.words`) shu indekslar bo'yicha olinadi.
 
 ## Bog'liqliklar
 

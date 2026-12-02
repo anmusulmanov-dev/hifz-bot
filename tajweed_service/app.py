@@ -1,6 +1,6 @@
 """Tajvid tekshiruv servisi (faqat ichki tarmoq).
 
-POST /analyze  multipart: audio, ayah_id, part_index?, riwaya=0, text?, word_offset=0
+POST /analyze  multipart: audio, ayah_id, part_index?, riwaya=0, word_start?, word_end?, ayah_to?
 GET  /health
 """
 
@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tajweed_service import audio as audio_mod
 from tajweed_service.engine import MAX_SEC, MODEL_NAME, Engine, ayah_words
-from tajweed_service.parse import build_result
+from tajweed_service.parse import attach_refs, build_result, select_words
 from tajweed_service.quran_meta import ayah_key
 
 log = logging.getLogger("tajweed")
@@ -60,22 +60,40 @@ def _analyze(engine: Engine, data: bytes, words: list[str], riwaya: int) -> tupl
     return duration, heard.script, engine.judge(words, heard, riwaya)
 
 
+MAX_RANGE = 10  # bog'lab yodlash: bir so'rovda ko'pi bilan 10 oyat
+
+
+def _load_words(ayah_id: int, ayah_to: int | None) -> list[tuple[int, list[str]]]:
+    out = []
+    for aid in range(ayah_id, (ayah_to or ayah_id) + 1):
+        out.append((aid, ayah_words(*ayah_key(aid))))
+    return out
+
+
 @app.post("/analyze")
 async def analyze(
     audio: Annotated[UploadFile, File()],
     ayah_id: Annotated[int, Form()],
     part_index: Annotated[int | None, Form()] = None,
     riwaya: Annotated[int, Form()] = 0,
-    text: Annotated[str | None, Form()] = None,
-    word_offset: Annotated[int, Form()] = 0,
+    word_start: Annotated[int | None, Form()] = None,
+    word_end: Annotated[int | None, Form()] = None,
+    ayah_to: Annotated[int | None, Form()] = None,
 ) -> dict[str, Any]:
+    """word_start/word_end — oyat bo'lagi ([start, end) so'z indekslari, bitta oyat uchun);
+    ayah_to — ayah_id..ayah_to oyatlarini birga tekshirish (har so'zda ayah_id qaytadi)."""
     if riwaya != 0:
         raise bad("riwaya_unsupported")
     try:
-        surah, ayah = ayah_key(ayah_id)
+        ayah_key(ayah_id)
+        if ayah_to is not None and not (ayah_id <= ayah_to < ayah_id + MAX_RANGE):
+            raise ValueError(ayah_to)
+        if ayah_to is not None and ayah_to != ayah_id and (word_start is not None or word_end is not None):
+            raise ValueError("word range with ayah range")
+        groups = await run_in_threadpool(_load_words, ayah_id, ayah_to)
+        words, refs = select_words(groups, word_start, word_end)
     except ValueError as e:
         raise bad("unknown_ayah") from e
-    words = text.split() if text and text.strip() else await run_in_threadpool(ayah_words, surah, ayah)
     data = await audio.read(MAX_UPLOAD + 1)
     await audio.close()
     if len(data) > MAX_UPLOAD:
@@ -84,13 +102,9 @@ async def analyze(
     async with state["sem"]:
         duration, phonetic, engine_words = await run_in_threadpool(_analyze, state["engine"], data, words, riwaya)
     del data  # ovoz faqat xotirada edi; saqlanmaydi
-    result = build_result(
-        engine_words,
-        ayah_id=ayah_id,
-        part_index=part_index,
-        duration_sec=duration,
-        phonetic=phonetic,
-        index_offset=word_offset,
+    result = attach_refs(
+        build_result(engine_words, ayah_id=ayah_id, part_index=part_index, duration_sec=duration, phonetic=phonetic),
+        refs,
     )
     log.info(
         "analyze ayah=%s part=%s dur=%.1fs score=%s took=%.2fs",

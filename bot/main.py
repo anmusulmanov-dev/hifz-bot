@@ -17,11 +17,11 @@ from bot.config import get_settings
 from bot.db import repo
 from bot.db.session import make_engine, make_sessionmaker
 from bot.handlers import help as help_h
-from bot.handlers import lesson, progress, settings, start
+from bot.handlers import lesson, progress, recite, settings, start
 from bot.i18n import t
 from bot.middlewares import DbMiddleware
 from bot.scheduler import reminders
-from bot.services import audio
+from bot.services import audio, tajweed_client
 
 log = logging.getLogger("bot")
 
@@ -51,6 +51,8 @@ COMMANDS = [
     ("bugun", "Bugungi dars"),
     ("takror", "Takrorlar"),
     ("progress", "Progress va streak"),
+    ("tekshir", "Oyatni o'qib tekshirish: /tekshir 2:255"),
+    ("sura", "Sura va oyatni tanlash"),
     ("sozlamalar", "Sozlamalar"),
     ("yordam", "Yordam va manbalar"),
 ]
@@ -72,7 +74,7 @@ async def main() -> None:
     dp = Dispatcher(storage=RedisStorage.from_url(s.redis_url))
     dp["quran"] = quran
     dp.update.outer_middleware(DbMiddleware(sessionmaker))
-    for r in (start.router, lesson.router, progress.router, settings.router, help_h.router):
+    for r in (start.router, lesson.router, progress.router, settings.router, help_h.router, recite.router):
         dp.include_router(r)
 
     @dp.errors()
@@ -100,6 +102,7 @@ async def main() -> None:
     finally:
         sched.shutdown(wait=False)
         await audio.close()
+        await tajweed_client.close()
         await bot.session.close()
         await engine.dispose()
 

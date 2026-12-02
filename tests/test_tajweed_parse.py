@@ -86,3 +86,38 @@ def test_build_result_repeat_keeps_best_and_offsets():
     assert r["words"][1]["stop_after"] is True
     assert r["rule_errors"] == {}
     assert r["score"] == 100
+
+
+# ── so'z oralig'i va oyatlar diapazoni ──
+import pytest  # noqa: E402
+
+from tajweed_service.parse import attach_refs, select_words  # noqa: E402
+
+
+def test_select_single_ayah_and_part():
+    g = [(262, ["a", "b", "c", "d"])]
+    assert select_words(g) == (["a", "b", "c", "d"], [(262, 0), (262, 1), (262, 2), (262, 3)])
+    assert select_words(g, 1, 3) == (["b", "c"], [(262, 1), (262, 2)])
+    assert select_words(g, 2) == (["c", "d"], [(262, 2), (262, 3)])
+
+
+def test_select_range():
+    words, refs = select_words([(2, ["a", "b"]), (3, ["c"])])
+    assert words == ["a", "b", "c"] and refs == [(2, 0), (2, 1), (3, 0)]
+
+
+@pytest.mark.parametrize("ws,we", [(3, 2), (0, 9), (-1, 2), (2, 2)])
+def test_select_bad_range(ws, we):
+    with pytest.raises(ValueError):
+        select_words([(1, ["a", "b", "c"])], ws, we)
+
+
+def test_select_word_range_with_many_ayahs_rejected():
+    with pytest.raises(ValueError):
+        select_words([(1, ["a"]), (2, ["b"])], 0, 1)
+
+
+def test_attach_refs():
+    r = build_result([word(0, "b"), word(1, "c")], ayah_id=262, part_index=0, duration_sec=1, phonetic="")
+    attach_refs(r, [(262, 5), (262, 6)])
+    assert [(w["ayah_id"], w["index"]) for w in r["words"]] == [(262, 5), (262, 6)]

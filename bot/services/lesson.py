@@ -26,6 +26,10 @@ class QuranIndex:
     def total(self) -> int:
         return len(self.surah)
 
+    @property
+    def last_id(self) -> int:
+        return max(self._ids()) if self.total else 0
+
     def _ids(self) -> Sequence[int]:
         return self.ids if self.ids is not None else range(1, self.total + 1)
 

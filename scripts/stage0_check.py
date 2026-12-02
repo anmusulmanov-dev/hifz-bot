@@ -62,11 +62,11 @@ def concat_mp3(parts: list[bytes]) -> bytes:
     ).stdout
 
 
-def analyze(audio: bytes, ayah_id: int, text: str | None = None, filename: str = "a.mp3") -> tuple[dict, float]:
+def analyze(audio: bytes, ayah_id: int, ayah_to: int | None = None, filename: str = "a.mp3") -> tuple[dict, float]:
     boundary = uuid.uuid4().hex
     fields = {"ayah_id": str(ayah_id)}
-    if text:
-        fields["text"] = text
+    if ayah_to:
+        fields["ayah_to"] = str(ayah_to)
     body = b""
     for k, v in fields.items():
         body += f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
@@ -135,8 +135,7 @@ def main() -> int:
         failures.append(f"Fotiha: ✅ ulushi past ({share:.0%})")
 
     audio = concat_mp3([fetch(a.reciter, 1, 2), fetch(a.reciter, 1, 4)])
-    text = " ".join([words_of(1, 2), words_of(1, 3), words_of(1, 4)])
-    res, took = analyze(audio, 2, text=text, filename="skip.wav")
+    res, took = analyze(audio, 2, ayah_to=4, filename="skip.wav")  # 1:2..1:4 oyatlari kutiladi
     show("So'z tashlab: audio 1:2+1:4, matn 1:2+1:3+1:4", res, took)
     times.append(took)
     skipped = set(words_of(1, 3).split())

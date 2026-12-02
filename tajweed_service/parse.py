@@ -41,6 +41,7 @@ WARNING_WEIGHT = 0.5  # TZ 7: tajvid ogohlantirishi so'zga 0.5 hisoblanadi
 # Fonetik skriptdagi undoshlar (harakat, cho'ziq unli va tajvid belgilari bundan tashqari)
 CONSONANTS = frozenset("ءبتثجحخدذرزسشصضطظعغفقكلمنهوي")
 MISSING_SIMILARITY = 0.5  # so'z undoshlarining yarmidan kami eshitilsa — so'z tushib qolgan
+WORD_HEARD_SIMILARITY = 0.75  # so'z undoshlarining 3/4 qismi eshitilgan — so'zning o'zi joyida
 
 
 def normalize_rule(engine_rule: str) -> tuple[str, str | None]:
@@ -119,7 +120,8 @@ def refine(
     1) Engine so'zni faqat uning tovushlarining 1/4 qismidan kami eshitilganda "tushib qolgan" deydi; qo'shni
        so'zdan 2-3 tovush "yopishsa", so'z to'g'ri ko'rinadi. Shu sababli undoshlar skeleti solishtiriladi.
     2) Bir necha so'zni qamragan "tovush tushdi" izohi engine'da birinchi so'zga yoziladi; so'zning o'z qismida
-       undosh bo'lmasa (faqat harakat), izoh olib tashlanadi.
+       undosh bo'lmasa (faqat harakat) yoki so'zning o'zi deyarli to'liq eshitilgan bo'lsa (undoshlar ≥ 75%),
+       izoh olib tashlanadi — u keyingi, tushib qolgan so'zlarga tegishli.
     spans: har so'zning kutilgan skriptdagi [a, z) oralig'i; bounds: kutilgan pozitsiya -> eshitilgan pozitsiya.
     """
     out = []
@@ -141,6 +143,7 @@ def refine(
                     }
                 ]
             else:
+                word_heard = similarity(exp_sk, skeleton(got)) >= WORD_HEARD_SIMILARITY
                 w["notes"] = [
                     n
                     for n in w["notes"]
@@ -148,8 +151,8 @@ def refine(
                         n.get("rule") == "dropped"
                         and isinstance(n.get("pos"), int)
                         and isinstance(n.get("expected"), str)
-                        and n["pos"] + len(n["expected"]) > z
-                        and not skeleton(expected[n["pos"] : z])
+                        and n["pos"] + len(n["expected"]) > z  # keyingi so'z(lar)ga o'tib ketgan
+                        and (not skeleton(expected[n["pos"] : z]) or word_heard)
                     )
                 ]
             w["ok"] = not w["notes"]
@@ -218,3 +221,40 @@ def build_result(
         "rule_errors": dict(rule_errors),
         "phonetic": phonetic,
     }
+
+
+def select_words(
+    groups: list[tuple[int, list[str]]], word_start: int | None = None, word_end: int | None = None
+) -> tuple[list[str], list[tuple[int, int]]]:
+    """Tekshiriladigan so'zlar va har birining (ayah_id, oyat ichidagi indeks) manzili.
+
+    groups: [(ayah_id, so'zlar), ...] ketma-ket oyatlar. word_start/word_end faqat bitta oyat uchun ([start, end)).
+    """
+    if not groups:
+        raise ValueError("no ayahs")
+    if word_start is not None or word_end is not None:
+        if len(groups) != 1:
+            raise ValueError("word range needs a single ayah")
+        aid, ws = groups[0]
+        a = word_start or 0
+        b = len(ws) if word_end is None else word_end
+        if not 0 <= a < b <= len(ws):
+            raise ValueError(f"bad word range {a}..{b} for {len(ws)} words")
+        return ws[a:b], [(aid, i) for i in range(a, b)]
+    words: list[str] = []
+    refs: list[tuple[int, int]] = []
+    for aid, ws in groups:
+        words.extend(ws)
+        refs.extend((aid, i) for i in range(len(ws)))
+    return words, refs
+
+
+def attach_refs(result: dict[str, Any], refs: list[tuple[int, int]]) -> dict[str, Any]:
+    """build_result() indekslari (birlashtirilgan ro'yxatda) → har so'zga ayah_id va oyat ichidagi indeks."""
+    for w in result["words"]:
+        k = w["index"]
+        if 0 <= k < len(refs):
+            w["ayah_id"], w["index"] = refs[k]
+        else:
+            w["ayah_id"] = result["ayah_id"]
+    return result
