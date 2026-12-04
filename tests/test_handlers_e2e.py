@@ -245,7 +245,7 @@ async def test_onboarding_to_first_lesson(env):
     assert "Qorini tanlang" in texts(fake)[-1]
     await press(bot, dp, button(fake, "🔊"))  # namuna
     assert isinstance(fake.sent()[-1], SendAudio)
-    await press(bot, dp, button(fake, "Husariy"))
+    await press(bot, dp, button(fake, "Mahmud Xalil Husariy"))
     assert "eslatma" in texts(fake)[-1]
     await press(bot, dp, button(fake, "06:00"))
     await press(bot, dp, button(fake, "Asia/Tashkent"))

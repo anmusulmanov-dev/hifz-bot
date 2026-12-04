@@ -18,13 +18,33 @@ from bot.services.audio import AudioUnavailable, _ffmpeg
 
 log = logging.getLogger(__name__)
 
-# everyayah papkasi → mp3quran "Rewayat Hafs A'n Assem - Murattal" (api/v3/reciters, 2026-12-02 da tekshirilgan)
+# everyayah papkasi → mp3quran Hafs to'plami (api/v3/reciters). Husariy muallim mp3quran'da yo'q — murattal olinadi.
 MP3QURAN: dict[str, str] = {
+    "Husary_Muallim_128kbps": "https://cdn.mp3quran.net/audio/mahmoud-husary/r1/",
+    "Minshawy_Teacher_128kbps": "https://cdn.mp3quran.net/audio/muhammad-minshawi/r3/",  # Almusshaf Al Mo'lim
+    "Ayman_Sowaid_64kbps": "https://server15.mp3quran.net/a-rushdi/Almusshaf-Al-Mo-lim/",
     "Alafasy_128kbps": "https://cdn.mp3quran.net/audio/mishary-alafasy/r1/",
     "Husary_128kbps": "https://cdn.mp3quran.net/audio/mahmoud-husary/r1/",
     "Minshawy_Murattal_128kbps": "https://cdn.mp3quran.net/audio/muhammad-minshawi/r1/",
     "Abdul_Basit_Murattal_192kbps": "https://cdn.mp3quran.net/audio/abdulbasit-abdulsamad/r3/",
-}
+    "Abdurrahmaan_As-Sudais_192kbps": "https://cdn.mp3quran.net/audio/abdulrahman-sudais/r1/",
+    "Saood_ash-Shuraym_128kbps": "https://cdn.mp3quran.net/audio/saud-shuraim/r1/",
+    "Maher_AlMuaiqly_64kbps": "https://cdn.mp3quran.net/audio/maher-muaiqly/r1/",
+    "Yasser_Ad-Dussary_128kbps": "https://cdn.mp3quran.net/audio/yasser-dosari/r1/",
+    "Ahmed_ibn_Ali_al-Ajamy_128kbps_ketaballah.net": "https://cdn.mp3quran.net/audio/ahmad-ajmi/r1/",
+    "Abu_Bakr_Ash-Shaatree_128kbps": "https://cdn.mp3quran.net/audio/abubakr-shatri/r1/",
+    "Ghamadi_40kbps": "https://cdn.mp3quran.net/audio/saad-ghamdi/r1/",
+    "Hani_Rifai_192kbps": "https://cdn.mp3quran.net/audio/hani-rifai/r1/",
+    "Muhammad_Ayyoub_128kbps": "https://cdn.mp3quran.net/audio/muhammad-ayyub/r1/",
+    "Muhammad_Jibreel_128kbps": "https://cdn.mp3quran.net/audio/muhammad-jibreel/r1/",
+    "Nasser_Alqatami_128kbps": "https://cdn.mp3quran.net/audio/nasser-qatami/r1/",
+    "Abdullah_Basfar_192kbps": "https://cdn.mp3quran.net/audio/abdullah-basfar/r1/",
+    "Hudhaify_128kbps": "https://cdn.mp3quran.net/audio/ali-hudhaifi/r1/",
+    "Fares_Abbad_64kbps": "https://cdn.mp3quran.net/audio/fares-abbad/r1/",
+    "Salah_Al_Budair_128kbps": "https://cdn.mp3quran.net/audio/salah-budair/r1/",
+    "Mohammad_al_Tablaway_128kbps": "https://cdn.mp3quran.net/audio/muhammad-tablawi/r1/",
+    "Khaalid_Abdullaah_al-Qahtaanee_192kbps": "https://cdn.mp3quran.net/audio/khalid-qahtani/r1/",
+}  # mp3quran.net api/v3 "Rewayat Hafs A'n Assem", 114 sura; 2026-12-04 da tekshirilgan
 URL_LIMIT = 20 * 1024 * 1024  # Telegram havola orqali yuklaydigan chegara
 UPLOAD_LIMIT = 48 * 1024 * 1024  # bot yuklashi (50 MB) — zaxira bilan
 MIN_KBPS, MAX_KBPS = 24, 64

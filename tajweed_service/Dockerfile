@@ -1,12 +1,15 @@
+# syntax=docker/dockerfile:1
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    PIP_DEFAULT_TIMEOUT=30 PIP_RETRIES=10 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY tajweed_service/requirements.txt /app/tajweed_service/requirements.txt
-RUN pip install -r /app/tajweed_service/requirements.txt
+# pip keshi server diskida saqlanadi: keyingi build'da faqat yangi paketlar yuklanadi
+RUN --mount=type=cache,target=/root/.cache/pip pip install -r /app/tajweed_service/requirements.txt
 
 # Model build paytida yuklanadi (git'da saqlanmaydi)
 COPY scripts/download_model.py /app/scripts/download_model.py

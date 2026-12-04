@@ -24,3 +24,11 @@ def test_target_kbps_fits_upload_limit():
     assert sa.target_kbps(600) == sa.MAX_KBPS  # qisqa sura — yuqori sifat
     assert sa.target_kbps(10 * 3600) == sa.MIN_KBPS
     assert sa.target_kbps(0) == sa.MAX_KBPS
+
+
+def test_reciter_folders_look_valid():
+    # everyayah papka nomlari: bo'sh joysiz; ko'rsatiladigan nom bo'sh emas va takrorlanmaydi
+    assert len(RECITERS) >= 20
+    assert all(" " not in k and v.strip() for k, v in RECITERS.items())
+    assert len(set(RECITERS.values())) == len(RECITERS)
+    assert all(u.startswith("https://") and u.endswith("/") for u in sa.MP3QURAN.values())
