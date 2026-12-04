@@ -31,6 +31,7 @@ services:
     command: ["uvicorn", "webapp.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
     depends_on:
       postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
       bot: { condition: service_started }
     # faqat serverning o'zida (127.0.0.1): tashqariga Cloudflare Tunnel orqali chiqadi
     ports: ["127.0.0.1:${WEBAPP_PORT:-8020}:8000"]

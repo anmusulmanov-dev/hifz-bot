@@ -51,7 +51,16 @@ async def plan_text(session: AsyncSession, user: User) -> tuple[str, bool]:
         user.review_limit,
         lg.review_count if lg else 0,
     )
-    return t("today.summary", new=plan.new, reviews=plan.reviews), plan.empty
+    text = t("today.summary", new=plan.new, reviews=plan.reviews)
+    if user.sabqi_days or user.manzil_pages:
+        from bot.services import hifz
+
+        sabqi = hifz.sabqi_ids(await repo.learned_dates(session, user), today, user.sabqi_days)
+        pages = hifz.manzil_pages(await repo.learned_per_page(session, user.id), await repo.page_totals(session))
+        manzil, _, _ = hifz.manzil_today(pages, user.manzil_page, user.manzil_pages)
+        if (sabqi and not (lg and lg.sabqi_done)) or (manzil and not (lg and lg.manzil_done)):
+            text += "\n" + t("today.revision", sabqi=len(sabqi), manzil=len(manzil))
+    return text, plan.empty
 
 
 async def send_audio(
@@ -156,6 +165,15 @@ async def send_ayah(
     texts = formatting.pack(formatting.extras(view))
     for k, text in enumerate(texts):
         await bot.send_message(chat_id, text, reply_markup=reply_markup if k == len(texts) - 1 else None)
+
+
+async def celebrate(bot: Bot, session: AsyncSession, quran: repo.QuranCache, chat_id: int, user: User) -> None:
+    """Yangi yutuqlar bo'lsa — tabrik xabari."""
+    from bot.services.hifz import describe
+
+    for code in await repo.check_achievements(session, quran, user):
+        a = describe(code, quran.surah_names)
+        await bot.send_message(chat_id, t("ach.new", icon=a.icon, title=escape(a.title)))
 
 
 async def send_new_card(

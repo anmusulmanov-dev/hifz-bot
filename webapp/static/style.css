@@ -173,3 +173,12 @@ nav#tabs a.on { color: var(--btn); }
   position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); z-index: 20;
   background: rgba(30,30,30,.92); color: #fff; padding: 9px 14px; border-radius: 10px; font-size: 14px; max-width: 90vw;
 }
+
+/* so'zma-so'z yoritish, o'xshash oyatlar farqi, yutuqlar */
+.ar .w.hl { background: color-mix(in srgb, var(--warn) 38%, transparent); }
+.ar .w.diff { background: color-mix(in srgb, var(--err) 22%, transparent); border-bottom: 2px solid var(--err); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 14px; background: var(--bg2); font-size: 12px; opacity: .45; }
+.badge.on { opacity: 1; background: color-mix(in srgb, var(--ok) 18%, var(--bg2)); }
+.badge span { font-size: 16px; }
+a.btn { display: inline-block; text-decoration: none; text-align: center; }

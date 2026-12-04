@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     SmallInteger,
     String,
     Text,
@@ -50,6 +51,11 @@ class User(Base):
     onboarded: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # admin bloklagan
+    # sabaq–sabqi–manzil: sabqi — oxirgi N kunda yodlanganlar har kuni; manzil — kuniga N sahifa eski yod aylanib
+    sabqi_days: Mapped[int] = mapped_column(SmallInteger, default=7, server_default="7")
+    manzil_pages: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")  # 0 — o'chiq
+    manzil_page: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")  # navbatdagi sahifa
+    manzil_cycles: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # to'liq aylanishlar
     last_reminder_date: Mapped[dt.date | None] = mapped_column(Date)
     last_evening_date: Mapped[dt.date | None] = mapped_column(Date)
     last_weekly_date: Mapped[dt.date | None] = mapped_column(Date)
@@ -146,6 +152,8 @@ class DailyLog(Base):
     new_count: Mapped[int] = mapped_column(Integer, default=0)
     review_count: Mapped[int] = mapped_column(Integer, default=0)
     recite_count: Mapped[int] = mapped_column(Integer, default=0)
+    sabqi_done: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    manzil_done: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")  # bugun o'qilgan sahifalar
 
 
 class Group(Base):
@@ -178,4 +186,57 @@ class GroupTask(Base):
     ayah_to: Mapped[int] = mapped_column(ForeignKey("ayahs.id"))
     due_date: Mapped[dt.date] = mapped_column(Date)
     note: Mapped[str | None] = mapped_column(String(256))
+    kind: Mapped[str] = mapped_column(String(16), default="memorize", server_default="memorize")  # memorize | exam
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SimilarAyah(Base):
+    """O'xshash oyatlar (mutashobihot): scripts/build_similar.py hisoblaydi."""
+
+    __tablename__ = "similar_ayahs"
+
+    ayah_id: Mapped[int] = mapped_column(ForeignKey("ayahs.id"), primary_key=True)
+    other_id: Mapped[int] = mapped_column(ForeignKey("ayahs.id"), primary_key=True)
+    score: Mapped[float] = mapped_column(Float)  # 0..1, 1 — aynan bir xil
+
+
+class UserAchievement(Base):
+    __tablename__ = "user_achievements"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    earned_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExamResult(Base):
+    __tablename__ = "exam_results"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("group_tasks.id", ondelete="SET NULL"))
+    scope: Mapped[str] = mapped_column(String(32))  # "surah:67" | "juz:30" | "task:5" | "learned"
+    questions: Mapped[int] = mapped_column(SmallInteger)
+    score: Mapped[int] = mapped_column(SmallInteger)  # o'rtacha ball
+    details: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{ayah_id, score}]
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Submission(Base):
+    """Shogird o'z roziligi bilan ustozga yuborgan o'qish. Ovoz SUBMISSION_DAYS kundan keyin o'chiriladi."""
+
+    __tablename__ = "submissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    ayah_id: Mapped[int] = mapped_column(ForeignKey("ayahs.id"))
+    ayah_to: Mapped[int | None] = mapped_column(Integer)
+    score: Mapped[int] = mapped_column(SmallInteger)
+    summary: Mapped[dict[str, Any]] = mapped_column(JSONB)  # {"words": [...], "missing": n, ...}
+    audio: Mapped[bytes | None] = mapped_column(LargeBinary)  # Mini App yozuvi
+    mime: Mapped[str | None] = mapped_column(String(64))
+    tg_file_ids: Mapped[list[str] | None] = mapped_column(JSONB)  # bot orqali yuborilgan ovozli xabarlar
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    reviewed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    grade: Mapped[str | None] = mapped_column(String(8))  # good | hard | fail
+    comment: Mapped[str | None] = mapped_column(String(500))

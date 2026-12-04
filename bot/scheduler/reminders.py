@@ -25,11 +25,13 @@ from bot.handlers import flow
 from bot.i18n import t
 from bot.keyboards import inline as ikb
 from bot.services.formatting import streaks
+from bot.services.monitor import HEARTBEAT_KEY, HEARTBEAT_TTL, Monitors, alert_text
 from bot.services.stats import active_in_last, activity_bar, top_errors, week_summary, weekly_due
 from bot.texts.tajweed_uz import rule_name
 
 log = logging.getLogger(__name__)
 HEARTBEAT = Path("/tmp/hifz-heartbeat")
+SUBMISSION_DAYS = 30
 CATCH_UP = dt.timedelta(hours=3)  # bundan ko'p kechiksa (masalan server uzoq o'chgan) eslatma yuborilmaydi
 
 
@@ -182,4 +184,58 @@ def setup(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIOSc
         HEARTBEAT.write_text(str(dt.datetime.now(dt.UTC).timestamp()))  # docker healthcheck uchun
 
     sched.add_job(job, "cron", second=5, id="reminders", max_instances=1, coalesce=True, misfire_grace_time=50)
+    monitors = Monitors()
+
+    async def watch() -> None:
+        try:
+            await watch_services(bot, monitors)
+        except Exception:
+            log.exception("monitor failed")
+
+    sched.add_job(watch, "cron", second=35, id="monitor", max_instances=1, coalesce=True, misfire_grace_time=50)
+    sched.add_job(cleanup_submissions, "cron", hour=3, minute=10, args=[sessionmaker], id="cleanup")
     return sched
+
+
+async def watch_services(bot: Bot, monitors: Monitors) -> None:
+    """Yurak urishini Redis'ga yozish va tajvid servisi hamda Mini App'ni tekshirish."""
+    import httpx
+    from redis.asyncio import Redis
+
+    from bot.services import tajweed_client
+
+    s = get_settings()
+    redis = Redis.from_url(s.redis_url)
+    try:
+        await redis.set(HEARTBEAT_KEY, dt.datetime.now(dt.UTC).isoformat(), ex=HEARTBEAT_TTL)
+    finally:
+        await redis.aclose()
+    checks = {"tajweed": await tajweed_client.health()}
+    if s.webapp_url:
+        try:
+            async with httpx.AsyncClient(timeout=5) as c:
+                r = await c.get("http://webapp:8000/healthz")
+                checks["webapp"] = r.status_code == 200
+        except httpx.HTTPError:
+            checks["webapp"] = False
+    for name, ok in checks.items():
+        ev = monitors.check(name, ok)
+        if ev and s.admin_tg_id:
+            try:
+                await bot.send_message(s.admin_tg_id, alert_text(name, ev))
+            except Exception:
+                log.warning("cannot alert admin")
+
+
+async def cleanup_submissions(sessionmaker: async_sessionmaker[AsyncSession]) -> None:
+    """Ustozga yuborilgan ovozlarni SUBMISSION_DAYS kundan keyin o'chirish (natija qoladi, ovoz o'chadi)."""
+    from sqlalchemy import update
+
+    from bot.db.models import Submission
+
+    cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=SUBMISSION_DAYS)
+    async with sessionmaker() as session:
+        await session.execute(
+            update(Submission).where(Submission.created_at < cutoff).values(audio=None, tg_file_ids=None)
+        )
+        await session.commit()

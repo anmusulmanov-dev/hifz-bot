@@ -227,6 +227,7 @@ async def on_voice(
     await repo.save_attempt(session, user, result, seg.part_index, today)
     data.setdefault("results", []).append(result)
     data.setdefault("voice_msgs", []).append(message.message_id)  # faqat ID (ustozga forward uchun), ovoz emas
+    data.setdefault("voice_files", []).append(media.file_id)  # file_id — faqat "Ustozga yuborish"da saqlanadi
     i += 1
     if i < len(segments):
         data["i"] = i
@@ -274,7 +275,12 @@ async def _finish(
     has_teacher = bool(await repo.teachers_of(session, user.id))
     if has_teacher:
         title = headers.get(ids[0], "") + (f" – {headers.get(ids[-1], '')}" if len(ids) > 1 else "")
-        await state.update_data(last_share={"msgs": data.get("voice_msgs", []), "title": title, "score": summary.score})
+        compact = [{"i": w["index"], "a": w["ayah_id"], "s": w.get("status")} for w in words]
+        share = {"msgs": data.get("voice_msgs", []), "files": data.get("voice_files", []), "title": title,
+                 "score": summary.score, "first": ids[0], "last": ids[-1], "words": compact,
+                 "missing": summary.missing}  # fmt: skip
+        await state.update_data(last_share=share)
+    await flow.celebrate(bot, session, quran, chat_id, user)  # tabrik natijadan oldin: tugmalar pastda qolsin
     markup = ikb.recite_result(first, mode, to, rc.top_rules(summary.rule_errors, 4), RULE_NAMES, share=has_teacher)
     chunks = pack(text.split("\n\n"))
     for k, chunk in enumerate(chunks):
@@ -305,6 +311,10 @@ async def on_share(cb: CallbackQuery, bot: Bot, session: AsyncSession, user: Use
             sent += 1
         except Exception:  # ustoz botni bloklagan va h.k. — boshqalariga yuborishda davom etamiz
             log.warning("cannot share to teacher %s", teacher.id, exc_info=True)
+    if share.get("files"):  # ustoz Mini App'da ham tinglay olsin (ovoz 30 kundan keyin o'chiriladi)
+        summ = {"words": share.get("words", []), "missing": share.get("missing", 0)}
+        await repo.add_submission(session, user, int(share.get("first", 0)), int(share.get("last", 0)) or None,
+                                  int(share.get("score", 0)), summ, tg_file_ids=share["files"])  # fmt: skip
     await state.update_data(last_share=None)
     await cb.answer(t("share.sent", n=sent), show_alert=True)
     await cb.message.edit_reply_markup(reply_markup=None)  # type: ignore[union-attr]
@@ -539,3 +549,35 @@ async def on_full_surah(
         await status.delete()
     finally:
         _busy.discard(user.id)
+
+
+# ── Imtihon (bot) ──
+
+
+@router.message(Command("imtihon"))
+async def cmd_exam(
+    message: Message, bot: Bot, session: AsyncSession, user: User | None, quran: repo.QuranCache, state: FSMContext
+) -> None:
+    """Yodlanganlardan tasodifiy oyat: oldingi oyat oxiri ko'rsatiladi, foydalanuvchi davomini ovoz bilan o'qiydi."""
+    from bot.services.hifz import exam_questions
+
+    if not await _need_user(message, user):
+        return
+    assert user is not None
+    qs = exam_questions(sorted(await repo.learned_ids(session, user.id)), 1)
+    if not qs:
+        await message.answer(t("exam.none"))
+        return
+    aid = qs[0]
+    ayahs = await repo.get_ayahs(session, [aid, aid - 1])
+    a, prev = ayahs[aid], ayahs.get(aid - 1)
+    cue = (
+        t("exam.cue_prev", words=escape(" ".join(prev.words[-4:])))
+        if prev is not None and prev.surah_id == a.surah_id
+        else t("exam.cue_start")
+    )
+    await message.answer(t("exam.q", title=escape(_title(quran, a.surah_id, a.ayah_number)), cue=cue))
+    seg = rc.Segment(aid)
+    await state.set_state(ReciteState.waiting)
+    await state.update_data(recite={"mode": "f", "first": aid, "to": 0, "segments": [seg.to_dict()], "i": 0,
+                                    "results": [], "voice_msgs": []})  # fmt: skip

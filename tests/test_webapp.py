@@ -311,3 +311,135 @@ async def test_admin_message_and_broadcast(admin_client):
     st = (await admin_client.get("/api/admin/stats")).json()["broadcast"]
     assert (st["sent"], st["failed"], st["running"]) == (2, 1, False)
     await asyncio.sleep(0)
+
+
+# ── Hifz funksiyalari: sabqi/manzil, o'xshash, imtihon, yutuqlar, yuborilgan o'qishlar, reyting, so'z vaqtlari ──
+
+
+@api
+async def test_revision_manzil_cycle_and_achievements(client):
+    await client.post("/api/settings", json={"onboarded": True, "manzil_pages": 1, "sabqi_days": 7})
+    for aid in (5673, 5674, 5675, 6222):
+        r = (await client.post("/api/learned", json={"ayah_id": aid})).json()
+    codes = {a["code"] for a in r["achievements"]} | set()
+    rev = (await client.get("/api/revision")).json()
+    assert rev["manzil_total"] == 1 and rev["manzil_today"] == [582] and rev["sabqi"] == []  # bugun yodlangan
+    r = (await client.post("/api/revision", json={"kind": "manzil"})).json()
+    assert {a["code"] for a in r["achievements"]} >= {"manzil_1"}  # bitta sahifa — bir aylanish
+    rev = (await client.get("/api/revision")).json()
+    assert rev["manzil_done"] and rev["manzil_cycles"] == 1
+    ach = (await client.get("/api/achievements")).json()
+    earned = {a["code"] for a in ach["earned"]}
+    assert {"first_ayah", "manzil_1", "surah:112"} <= earned and codes is not None
+    assert all(a["code"] not in earned for a in ach["locked"])
+
+
+@api
+async def test_similar_endpoint(client):
+    from bot.db.models import SimilarAyah
+    from webapp import app as appmod
+
+    async with appmod.state["sm"]() as s:
+        s.add(SimilarAyah(ayah_id=5673, other_id=5674, score=0.8))
+        await s.commit()
+    d = (await client.get("/api/similar/5673")).json()
+    assert d["similar"][0]["ayah"]["id"] == 5674 and len(d["similar"][0]["diff_self"]) == 2
+    assert (await client.get("/api/similar/5675")).json()["similar"] == []
+
+
+@api
+async def test_exam_flow(client):
+    await client.post("/api/settings", json={"onboarded": True})
+    for aid in (5673, 5674):
+        await client.post("/api/learned", json={"ayah_id": aid})
+    ex = (await client.get("/api/exam?scope=surah:78&n=5")).json()
+    assert sorted(q["id"] for q in ex["questions"]) == [5673, 5674]
+    q2 = next(q for q in ex["questions"] if q["id"] == 5674)
+    assert q2["cue"] == "عَمَّ يَتَسَآءَلُونَ"  # oldingi oyat oxiri
+    r = (await client.post("/api/exam", json={"scope": "surah:78", "details": [
+        {"ayah_id": 5673, "score": 100}, {"ayah_id": 5674, "score": 90}]})).json()  # fmt: skip
+    assert r["score"] == 95 and "exam_90" in {a["code"] for a in r["achievements"]}
+    assert (await client.post("/api/exam", json={"scope": "x", "details": []})).status_code == 400
+
+
+@api
+async def test_submissions_and_review(client, monkeypatch):
+    from webapp import app as appmod
+
+    sent = []
+
+    class B:
+        async def send_message(self, chat_id, text, **kw):
+            sent.append((chat_id, text))
+
+        @property
+        def session(self):
+            class S:
+                async def close(self_inner):
+                    pass
+
+            return S()
+
+    monkeypatch.setattr(appmod, "_bot", lambda: B())
+    student = {"X-Telegram-Init-Data": init_data(uid=77, name="Shogird")}
+    gid = (await client.post("/api/groups", json={"name": "Halqa"})).json()["id"]
+    assert (await client.get("/api/me", headers=student)).status_code == 200
+    # shogird ustozsiz — yuborib bo'lmaydi
+    files = {"audio": ("r.webm", b"WEBM", "audio/webm")}
+    r = await client.post("/api/submissions", data={"ayah_id": "5673", "score": "80"}, files=files, headers=student)
+    assert r.status_code == 400
+    async with appmod.state["sm"]() as s:
+        from bot.db import repo
+        from bot.db.models import Group
+
+        g = await s.get(Group, gid)
+        await repo.join_group(s, g, await repo.get_user(s, 77))
+        await s.commit()
+    r = await client.post("/api/submissions", data={"ayah_id": "5673", "score": "80"}, files=files, headers=student)
+    assert r.status_code == 200 and r.json()["teachers"] == 1 and sent[-1][0] == 42
+    sid = r.json()["id"]
+    inc = (await client.get("/api/submissions")).json()["incoming"]
+    assert inc[0]["student"] == "Shogird" and inc[0]["title"] == "Nabaʼ, 1" and inc[0]["has_audio"]
+    audio = await client.get(f"/api/submissions/{sid}/audio")
+    assert audio.status_code == 200 and audio.content == b"WEBM"
+    stranger = {"X-Telegram-Init-Data": init_data(uid=99, name="Begona")}
+    assert (await client.get(f"/api/submissions/{sid}/audio", headers=stranger)).status_code == 404
+    r = await client.post(f"/api/submissions/{sid}/review", json={"grade": "hard", "comment": "madd"})
+    assert r.status_code == 200 and sent[-1][0] == 77 and "Yana mashq" in sent[-1][1]
+    assert (
+        await client.post(f"/api/submissions/{sid}/review", json={"grade": "good"}, headers=student)
+    ).status_code == 404
+    mine = (await client.get("/api/submissions", headers=student)).json()["mine"]
+    assert mine[0]["grade"] == "hard" and mine[0]["comment"] == "madd"
+    lb = (await client.get(f"/api/leaderboard/{gid}")).json()
+    assert {r["name"] for r in lb["rows"]} == {"Anvar", "Shogird"}
+    assert (await client.get(f"/api/leaderboard/{gid}", headers=stranger)).status_code == 403
+
+
+@api
+async def test_timings_endpoint(client, monkeypatch):
+    from bot.services import timings
+
+    async def fake_fetch(c, reciter, surah):
+        return {1: {"audio": "https://audio.qurancdn.com/Alafasy/mp3/078001.mp3", "segments": [[1, 0, 500]]}}
+
+    monkeypatch.setattr(timings, "fetch", fake_fetch)
+    r = (await client.get("/api/timings/78")).json()  # standart qori — Alafasy
+    assert r["supported"] and r["ayahs"]["1"]["segments"] == [[1, 0, 500]]
+    await client.post("/api/settings", json={"reciter": "Ghamadi_40kbps"})
+    assert (await client.get("/api/timings/78")).json()["supported"] is False
+
+
+def test_timings_parse():
+    from bot.services import timings
+
+    files = [
+        {"verse_key": "1:2", "url": "Alafasy/mp3/001002.mp3", "segments": [[0, 1, 80, 960], [1, 2, 970, 1800]]},
+        {"verse_key": "2:1", "url": "x"},
+    ]
+    out = timings.parse("Alafasy_128kbps", 1, files)
+    assert out == {
+        2: {"audio": "https://audio.qurancdn.com/Alafasy/mp3/001002.mp3", "segments": [[1, 80, 960], [2, 970, 1800]]}
+    }
+    hus = timings.parse("Husary_128kbps", 1, [{"verse_key": "1:1", "url": "//mirrors.x/y.mp3", "segments": []}])
+    assert hus[1]["audio"] == "https://everyayah.com/data/Husary_128kbps/001001.mp3"

@@ -64,30 +64,64 @@ function ayahHTML(a, opts = {}) {
 }
 const title = (a) => `${esc(a.surah_name)}, ${a.number}`;
 
-// ── Audio ──
-const audio = { queue: [], i: 0, repeat: 1, left: 0, onAyah: null };
-function playList(items, { repeat = 1, onAyah = null } = {}) {
-  audio.queue = items; audio.i = 0; audio.repeat = repeat; audio.left = repeat; audio.onAyah = onAyah; playCurrent();
+// ── Audio (so'zma-so'z yoritish bilan) ──
+const audio = { queue: [], i: 0, repeat: 1, left: 0, onAyah: null, segs: null, words: [] };
+const TIMINGS = {};
+async function timingsFor(surah) {
+  if (!ME || !ME.word_timings) return null;
+  const k = `${ME.reciter}:${surah}`;
+  if (!(k in TIMINGS)) {
+    try { const r = await api(`/api/timings/${surah}`); TIMINGS[k] = r.supported ? r.ayahs : null; }
+    catch (_) { return null; }
+  }
+  return TIMINGS[k];
 }
+async function playList(items, { repeat = 1, onAyah = null } = {}) {
+  stopAudio();
+  const maps = {};
+  for (const s of new Set(items.map((a) => a.surah))) maps[s] = await timingsFor(s);
+  audio.queue = items.map((a) => {
+    const tm = maps[a.surah] && maps[a.surah][a.number];
+    return tm ? Object.assign({}, a, { audio: tm.audio, segments: tm.segments }) : a;
+  });
+  audio.i = 0; audio.repeat = repeat; audio.left = repeat; audio.onAyah = onAyah; playCurrent();
+}
+function clearHl() { document.querySelectorAll(".w.hl").forEach((w) => w.classList.remove("hl")); }
 function playCurrent() {
   document.querySelectorAll(".ayah.playing").forEach((el) => el.classList.remove("playing"));
+  clearHl();
   const it = audio.queue[audio.i];
   if (!it) { stopAudio(); return; }
-  const el = document.querySelector(`.ayah[data-ayah="${it.id}"]`);
-  if (el) { el.classList.add("playing"); el.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  const els = document.querySelectorAll(`.ayah[data-ayah="${it.id}"]`);
+  els.forEach((el) => el.classList.add("playing"));
+  if (els[0]) els[0].scrollIntoView({ block: "center", behavior: "smooth" });
+  audio.segs = it.segments || null;
+  audio.words = [...els].map((el) => el.querySelectorAll(".w"));
   if (audio.onAyah) audio.onAyah(it);
   player.src = it.audio; player.play().catch(() => toast("Audio ochilmadi"));
 }
+player.addEventListener("timeupdate", () => {
+  if (!audio.segs || !audio.words.length) return;
+  const t = player.currentTime * 1000;
+  const seg = audio.segs.find((g) => g[1] <= t && t < g[2]);
+  const pos = seg ? seg[0] : 0;
+  audio.words.forEach((ws) => ws.forEach((w, k) => w.classList.toggle("hl", k === pos - 1)));
+});
 player.addEventListener("ended", () => {
   if (!audio.queue.length) return;
+  clearHl();
   audio.left -= 1;
   if (audio.left > 0) { setTimeout(() => player.play(), 700); return; }
   audio.left = audio.repeat; audio.i += 1;
   if (audio.i < audio.queue.length) setTimeout(playCurrent, 300); else stopAudio();
 });
 function stopAudio() {
-  player.pause(); audio.queue = [];
+  player.pause(); audio.queue = []; audio.segs = null; audio.words = [];
   document.querySelectorAll(".ayah.playing").forEach((el) => el.classList.remove("playing"));
+  clearHl();
+}
+function showAch(list) {
+  (list || []).forEach((a, k) => setTimeout(() => { toast(`🏅 ${a.icon} ${a.title}`, 3500); haptic("medium"); }, k * 3600));
 }
 function playUrl(url) { stopAudio(); player.src = url; player.play().catch(() => toast("Audio ochilmadi")); }
 
@@ -117,14 +151,28 @@ async function recordAndCheck(container, a, { part = null, review = false, onDon
     if (sec < 1) { container.innerHTML = ""; toast("Juda qisqa"); return; }
     container.innerHTML = `<div class="card muted">🔎 Tekshirilmoqda…</div>`;
     const type = rec.mimeType || "audio/webm";
+    const blob = new Blob(chunks, { type });
+    const fname = type.includes("mp4") ? "rec.m4a" : "rec.webm";
     const fd = new FormData();
-    fd.append("audio", new Blob(chunks, { type }), type.includes("mp4") ? "rec.m4a" : "rec.webm");
+    fd.append("audio", blob, fname);
     fd.append("ayah_id", a.id);
     if (part) { fd.append("word_start", part[0]); fd.append("word_end", part[1]); fd.append("part_index", part[2]); }
     if (review) fd.append("review", "true");
     try {
       const res = await api("/api/recite", { body: fd });
       container.innerHTML = resultHTML(a, res, part);
+      showAch(res.achievements);
+      if (res.can_share) {
+        const b = document.createElement("button"); b.className = "btn ghost wide"; b.textContent = "📤 Ustozga yuborish";
+        b.onclick = async () => {
+          b.disabled = true;
+          const f = new FormData(); f.append("audio", blob, fname); f.append("ayah_id", a.id); f.append("score", res.score);
+          f.append("summary", JSON.stringify({ words: res.words.map((w) => ({ i: w.index, s: w.status })), missing: res.missing }));
+          try { const r = await api("/api/submissions", { body: f }); toast(`📤 Ustozga yuborildi (${r.teachers})`); b.remove(); }
+          catch (_) { b.disabled = false; toast("Yuborib boʻlmadi"); }
+        };
+        container.append(b);
+      }
       haptic(res.score >= 90 ? "light" : "medium");
       if (onDone) onDone(res);
     } catch (e) {
@@ -185,11 +233,13 @@ async function pageToday() {
   const total = d.reviews.length + d.new.length;
   if (!total) {
     view.innerHTML = `<h1>📅 Bugun</h1><div class="card center">🎉 Bugungi reja bajarildi!<br><span class="muted small">Yangi: ${d.done_new} · takror: ${d.done_reviews}</span></div>
-      <button class="btn wide" data-more>➕ Yana bir oyat</button>`;
+      <div data-rev></div><button class="btn wide" data-more>➕ Yana bir oyat</button>`;
     $("[data-more]").onclick = () => { extra += 1; route(); };
+    revisionLinks($("[data-rev]"));
     return;
   }
-  view.innerHTML = `<h1>📅 Bugun</h1><div class="small muted">Takror: ${d.reviews.length} · yangi: ${d.new.length}</div><div id="card"></div>`;
+  view.innerHTML = `<h1>📅 Bugun</h1><div class="small muted">Takror: ${d.reviews.length} · yangi: ${d.new.length}</div><div id="card"></div><div data-rev></div>`;
+  revisionLinks($("[data-rev]"));
   const items = [...d.reviews.map((a) => ({ a, kind: "review" })), ...d.new.map((a) => ({ a, kind: "new" }))];
   let i = 0;
   const next = () => { stopAudio(); i += 1; if (i < items.length) show(); else route(); };
@@ -209,7 +259,7 @@ async function pageToday() {
         $("[data-play]", box).onclick = () => playList([a]);
         box.querySelectorAll("[data-g]").forEach((b) => (b.onclick = async () => {
           const r = await api("/api/grade", { body: { ayah_id: a.id, result: b.dataset.g } });
-          toast(`Keyingi takror: ${r.interval_days} kundan keyin`); haptic(); next();
+          toast(`Keyingi takror: ${r.interval_days} kundan keyin`); haptic(); showAch(r.achievements); next();
         }));
       };
     } else {
@@ -220,7 +270,10 @@ async function pageToday() {
       $("[data-play]", box).onclick = () => playList([a]);
       $("[data-rep]", box).onclick = () => playList([a], { repeat: d.repeat_count });
       $("[data-check]", box).append(checkBlock(a));
-      $("[data-learned]", box).onclick = async () => { await api("/api/learned", { body: { ayah_id: a.id } }); haptic(); toast("✅ Yodlanganlarga qoʻshildi"); next(); };
+      similarButton(a, $("[data-check]", box));
+      $("[data-learned]", box).onclick = async () => {
+        const r = await api("/api/learned", { body: { ayah_id: a.id } }); haptic(); toast("✅ Yodlanganlarga qoʻshildi"); showAch(r.achievements); next();
+      };
       $("[data-skip]", box).onclick = next;
     }
   }
@@ -290,6 +343,7 @@ function ayahSheet(a, all) {
   $("[data-p1]", s).onclick = () => playList([a]);
   $("[data-from]", s).onclick = () => { sheet(null); playList(all.slice(all.findIndex((x) => x.id === a.id))); };
   $("[data-check]", s).append(checkBlock(a));
+  similarButton(a, $("[data-check]", s));
 }
 
 let SURAHS = null;
@@ -325,12 +379,19 @@ async function pageProgress() {
     <div class="stats"><div class="stat"><b>${p.learned}</b><span class="small muted">oyat (${(100 * p.learned / p.total).toFixed(1)}%)</span></div>
       <div class="stat"><b>🔥 ${p.streak}</b><span class="small muted">kun (eng uzun ${p.best_streak})</span></div>
       <div class="stat"><b>${p.due_today + p.overdue}</b><span class="small muted">takror kutmoqda</span></div></div>
+    <div class="row" style="margin-top:10px"><a class="btn" href="#/exam">🎓 Imtihon</a><a class="btn ghost" href="#/revision">🔄 Sabqi va manzil</a></div>
+    <h2>Yutuqlar</h2><div data-ach class="small muted">…</div>
     <h2>Faollik</h2><div class="heat">${heat}</div>
     <h2>Tajvid (30 kun)</h2>${errs}
     <h2>Poralar</h2>${juz}
     <h2>Suralar</h2><div class="grid114">${cells}</div>
     <div class="small muted" style="margin-top:8px">Mustahkam (60+ kun): ${p.mastered} · kechikkan: ${p.overdue}</div>`;
   view.querySelectorAll("[data-practice]").forEach((b) => (b.onclick = () => practice(b.dataset.practice, b.closest(".card").querySelector("b").textContent)));
+  const ach = await api("/api/achievements");
+  showAch(ach.new);
+  const badge = (x, on) => `<span class="badge${on ? " on" : ""}" title="${esc(x.title)}"><span>${x.icon}</span>${esc(x.title)}</span>`;
+  $("[data-ach]").innerHTML = `<div class="badges">${ach.earned.map((x) => badge(x, true)).join("")}${ach.locked.map((x) => badge(x, false)).join("")}</div>
+    <div class="small muted" style="margin-top:6px">Manzil aylanishlari: ${ach.manzil_cycles}${ach.exams.length ? " · oxirgi imtihonlar: " + ach.exams.map((e) => `${e.score}/100`).join(", ") : ""}</div>`;
 }
 
 async function practice(rule, name) {
@@ -351,29 +412,32 @@ async function pageGroups() {
   const tasks = g.tasks.map((t) => `<div class="card"><div class="row spread"><b>${esc(t.range)}</b><span class="small muted">muddat ${t.due.slice(8, 10)}.${t.due.slice(5, 7)}</span></div>
     <div class="small muted">«${esc(t.group)}»${t.note ? " · " + esc(t.note) : ""}</div>
     <div class="bar" style="margin:8px 0"><i style="width:${Math.round(100 * t.done / t.total)}%"></i></div>
-    <div class="row"><span class="small">${t.done}/${t.total} oyat</span><button class="btn" data-task="${t.first}-${t.last}">📖 Ochish</button></div></div>`).join("");
+    <div class="row"><span class="small">${t.done}/${t.total} oyat</span>${t.kind === "exam" ? `<a class="btn" href="#/exam/task:${t.id}">🎓 Imtihon</a>` : `<button class="btn" data-task="${t.first}-${t.last}">📖 Ochish</button>`}</div></div>`).join("");
   const teach = g.teaching.map((gr) => {
     const rows = gr.students.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="week">${s.activity.map((v) => `<i class="${v ? "on" : ""}"></i>`).join("")}</div></td>
       <td>🔥 ${s.streak}</td><td>${s.learned}</td><td class="small">${s.errors.map((e) => `${esc(e.name)} (${e.count})`).join(", ") || "—"}</td></tr>`).join("");
-    const tk = gr.tasks.map((t) => `<div class="card"><div class="row spread"><b>${esc(t.range)}</b><span class="small muted">${t.due.slice(8, 10)}.${t.due.slice(5, 7)}</span></div>
+    const tk = gr.tasks.map((t) => `<div class="card"><div class="row spread"><b>${t.kind === "exam" ? "🎓 " : ""}${esc(t.range)}</b><span class="small muted">${t.due.slice(8, 10)}.${t.due.slice(5, 7)}</span></div>
       ${t.note ? `<div class="small muted">${esc(t.note)}</div>` : ""}
-      ${t.students.map((s) => `<div class="juz"><span class="small">${esc(s.name)}</span><div class="bar"><i style="width:${Math.round(100 * s.done / s.total)}%"></i></div><span class="muted">${s.done}/${s.total}</span></div>`).join("") || `<div class="small muted">Shogird yoʻq</div>`}</div>`).join("");
+      ${t.students.map((s) => `<div class="juz"><span class="small">${esc(s.name)}</span><div class="bar"><i style="width:${Math.round(100 * s.done / s.total)}%"></i></div><span class="muted">${t.kind === "exam" ? (s.exam == null ? "—" : s.exam + "/100") : `${s.done}/${s.total}`}</span></div>`).join("") || `<div class="small muted">Shogird yoʻq</div>`}</div>`).join("");
     return `<div class="card"><div class="row spread"><h2 style="margin:0">«${esc(gr.name)}»</h2><span class="small muted">${gr.students.length} shogird</span></div>
       ${gr.invite ? `<div class="row"><input readonly value="${esc(gr.invite)}"><button class="btn" data-copy="${esc(gr.invite)}">📋</button></div>` : ""}
       ${rows ? `<table><tr><th>Shogird</th><th>Streak</th><th>Oyat</th><th>Xatolar</th></tr>${rows}</table>` : `<div class="small muted">Hali shogird yoʻq — taklif havolasini yuboring.</div>`}
       <h2>Vazifalar</h2>${tk || `<div class="small muted">Vazifa yoʻq</div>`}
-      <div class="row"><input placeholder="67:1-10 05.12 izoh" data-spec="${gr.id}"><button class="btn" data-addtask="${gr.id}">📝 Berish</button></div></div>`;
+      <div class="row"><input placeholder="67:1-10 05.12 izoh" data-spec="${gr.id}"><select data-kind="${gr.id}" style="width:auto"><option value="memorize">Yodlash</option><option value="exam">Imtihon</option></select><button class="btn" data-addtask="${gr.id}">📝 Berish</button></div>
+      <h2>Haftalik reyting</h2><div data-lb="${gr.id}" class="small muted">…</div></div>`;
   }).join("");
   view.innerHTML = `<h1>👥 Guruh</h1>
     ${tasks ? `<h2>Mening vazifalarim</h2>${tasks}` : ""}
     ${teach ? `<h2>Ustoz sifatida</h2>${teach}` : ""}
-    ${g.studying.length ? `<div class="small muted">Shogird boʻlgan guruhlar: ${g.studying.map((x) => "«" + esc(x.name) + "»").join(", ")}</div>` : ""}
+    ${g.studying.map((x) => `<div class="card"><b>«${esc(x.name)}»</b> <span class="small muted">— haftalik reyting</span><div data-lb="${x.id}" class="small muted">…</div></div>`).join("")}
+    <div data-subs></div>
     <div class="card"><b>Yangi guruh</b><div class="row"><input placeholder="Guruh nomi" data-gname><button class="btn" data-gcreate>Yaratish</button></div>
     <div class="small muted">Shogird boʻlish uchun ustozdan taklif havolasini oling.</div></div>`;
   view.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Nusxalandi")); }));
   view.querySelectorAll("[data-addtask]").forEach((b) => (b.onclick = async () => {
     const spec = $(`[data-spec="${b.dataset.addtask}"]`).value.trim();
-    try { await api(`/api/groups/${b.dataset.addtask}/tasks`, { body: { spec } }); toast("✅ Vazifa berildi, shogirdlarga yuborildi"); route(); }
+    const kind = $(`[data-kind="${b.dataset.addtask}"]`).value;
+    try { await api(`/api/groups/${b.dataset.addtask}/tasks`, { body: { spec, kind } }); toast("✅ Vazifa berildi, shogirdlarga yuborildi"); route(); }
     catch (_) { toast("Format: 67:1-10 yoki 67:1-10 05.12 izoh"); }
   }));
   const gc = $("[data-gcreate]");
@@ -382,6 +446,14 @@ async function pageGroups() {
     await api("/api/groups", { body: { name } }); toast("✅ Guruh yaratildi"); route();
   };
   view.querySelectorAll("[data-task]").forEach((b) => (b.onclick = () => taskView(...b.dataset.task.split("-").map(Number))));
+  view.querySelectorAll("[data-lb]").forEach(async (el) => {
+    try {
+      const lb = await api(`/api/leaderboard/${el.dataset.lb}`);
+      el.innerHTML = `<table><tr><th>#</th><th>Ism</th><th>Ball</th><th class="small">yangi/takror/🎙</th></tr>${lb.rows.map((r) => `<tr><td>${r.place === 1 ? "🥇" : r.place === 2 ? "🥈" : r.place === 3 ? "🥉" : r.place}</td><td>${esc(r.name)}</td><td><b>${r.points}</b></td><td class="small">${r.new}/${r.reviews}/${r.recitations}</td></tr>`).join("")}</table>
+        <div class="small muted">Ball: yangi oyat ${lb.points.new}, takror ${lb.points.review}, ovozli tekshiruv ${lb.points.recite} (oxirgi 7 kun)</div>`;
+    } catch (_) { el.textContent = ""; }
+  });
+  submissionsBlock($("[data-subs]"));
 }
 
 async function taskView(first, last) {
@@ -414,6 +486,8 @@ async function pageSettings() {
       <label class="f"><span>Qori</span><select data-k="reciter">${m.reciters.map((r) => opt(r.id, r.name, m.reciter)).join("")}</select></label>
       <label class="f"><span>Takror audiosi (×N)</span><input type="number" min="1" max="20" value="${m.repeat_count}" data-k="repeat_count"></label>
       <label class="f"><span>Kunlik takror limiti</span><input type="number" min="5" max="300" value="${m.review_limit}" data-k="review_limit"></label>
+      <label class="f"><span>Sabqi: oxirgi necha kunda yodlanganlar har kuni oʻqilsin (0 — oʻchiq)</span><input type="number" min="0" max="30" value="${m.sabqi_days}" data-k="sabqi_days"></label>
+      <label class="f"><span>Manzil: kuniga necha sahifa eski yod (0 — oʻchiq)</span><input type="number" min="0" max="40" value="${m.manzil_pages}" data-k="manzil_pages"></label>
       <label class="f"><span>Boshlash surasi</span><select data-k="start_surah">${surahs.map((s) => opt(s.id, `${s.id}. ${s.name}`, m.start_surah)).join("")}</select></label>
       <label class="f"><span>Yoʻnalish</span><select data-k="direction">${opt("backward", "Orqadan oldinga (30 → 1-pora)", m.direction)}${opt("forward", "Boshidan oxiriga", m.direction)}</select></label></div>
     <div class="card"><b>Matn</b>
@@ -428,7 +502,7 @@ async function pageSettings() {
   view.querySelectorAll("[data-k]").forEach((el) => (el.onchange = async () => {
     const k = el.dataset.k;
     let v = el.type === "checkbox" ? el.checked : el.value;
-    if (["daily_new_ayahs", "repeat_count", "review_limit", "start_surah"].includes(k)) v = +v;
+    if (["daily_new_ayahs", "repeat_count", "review_limit", "start_surah", "sabqi_days", "manzil_pages"].includes(k)) v = +v;
     try { ME = await api("/api/settings", { body: { [k]: v } }); toast("✅ Saqlandi"); SURAHS = null; } catch (_) { toast("Notoʻgʻri qiymat"); }
   }));
 }
@@ -602,5 +676,125 @@ async function userSheet(uid) {
   };
 }
 PAGES.admin = pageAdmin;
+// ── Sabqi va manzil ──
+async function revisionLinks(el) {
+  try {
+    const r = await api("/api/revision");
+    const items = [];
+    if (r.sabqi.length) items.push(`<a class="btn ${r.sabqi_done ? "ghost" : ""}" href="#/revision">🔄 Sabqi: ${r.sabqi.length} oyat${r.sabqi_done ? " ✓" : ""}</a>`);
+    if (r.manzil_today.length) items.push(`<a class="btn ${r.manzil_done ? "ghost" : ""}" href="#/revision">📖 Manzil: ${r.manzil_today.length} sahifa${r.manzil_done ? " ✓" : ""}</a>`);
+    items.push(`<a class="btn ghost" href="#/exam">🎓 Imtihon</a>`);
+    el.innerHTML = `<div class="row" style="margin-top:12px">${items.join("")}</div>`;
+  } catch (_) { el.innerHTML = ""; }
+}
+
+async function pageRevision() {
+  const r = await api("/api/revision");
+  const sabqi = r.sabqi_ayahs;
+  view.innerHTML = `<h1>🔄 Sabqi va manzil</h1>
+    <div class="card"><div class="row spread"><b>Sabqi</b><span class="small muted">oxirgi ${r.sabqi_days} kun</span></div>
+      <div class="small muted">Yaqinda yodlanganlarni har kuni bir marta oʻqib chiqing — yangi yod mustahkamlanadi.</div>
+      ${sabqi.length ? `<div class="row" style="margin:8px 0"><button class="btn" data-sall>▶ Hammasini eshitish</button><button class="btn ghost" data-stop>⏹</button></div><div data-sl></div>
+        <button class="btn ${r.sabqi_done ? "ghost" : "ok"} wide" data-sdone ${r.sabqi_done ? "disabled" : ""}>${r.sabqi_done ? "✓ Bugun oʻqildi" : "✅ Oʻqib chiqdim"}</button>`
+        : `<div class="small">${r.sabqi_days ? "Oxirgi kunlarda yodlangan oyat yoʻq." : "Sabqi oʻchiq — Sozlamalarda yoqing."}</div>`}</div>
+    <div class="card"><div class="row spread"><b>Manzil</b><span class="small muted">${r.manzil_total} sahifa yodda · ${r.manzil_cycles} aylanish</span></div>
+      <div class="small muted">Eski yod kuniga ${r.manzil_pages || 0} sahifadan aylanib turadi; oxiriga yetgach boshidan.</div>
+      ${r.manzil_today.length ? `<div style="margin:8px 0">${r.manzil_today.map((p) => `<a class="chip" href="#/mushaf/${p}">${p}-sahifa</a>`).join("")}</div>
+        <button class="btn ${r.manzil_done ? "ghost" : "ok"} wide" data-mdone ${r.manzil_done ? "disabled" : ""}>${r.manzil_done ? "✓ Bugun oʻqildi" : "✅ Oʻqib chiqdim"}</button>`
+        : `<div class="small">${r.manzil_pages ? "Manzil uchun yetarli yodlangan sahifa yoʻq (sahifaning yarmi yodlangan boʻlsin)." : "Manzil oʻchiq — Sozlamalarda kuniga necha sahifa ekanini belgilang."}</div>`}</div>`;
+  if (sabqi.length) {
+    const box = $("[data-sl]");
+    sabqi.forEach((a) => { const c = document.createElement("div"); c.innerHTML = `<div class="small muted">${title(a)}</div>${ayahHTML(a, { details: false })}`; box.append(c); });
+    $("[data-sall]").onclick = () => playList(sabqi);
+    $("[data-stop]").onclick = stopAudio;
+  }
+  const done = async (kind) => { const x = await api("/api/revision", { body: { kind } }); haptic(); toast("✅ Belgilandi"); showAch(x.achievements); route(); };
+  const sd = $("[data-sdone]"); if (sd && !r.sabqi_done) sd.onclick = () => done("sabqi");
+  const md = $("[data-mdone]"); if (md && !r.manzil_done) md.onclick = () => done("manzil");
+}
+
+// ── O'xshash oyatlar ──
+async function similarButton(a, container) {
+  let d;
+  try { d = await api(`/api/similar/${a.id}`); } catch (_) { return; }
+  if (!d.similar.length) return;
+  const b = document.createElement("button"); b.className = "btn ghost wide"; b.textContent = `⚠️ Oʻxshash oyatlar (${d.similar.length})`;
+  b.onclick = () => {
+    const mark = (words, flags) => words.map((w, k) => `<span class="w${flags[k] ? " diff" : ""}">${esc(w)}</span>`).join(" ");
+    const s = sheet(`<h2>⚠️ Oʻxshash oyatlar</h2><div class="small muted">Yodlashda eng koʻp adashiladigan joylar. Farqli soʻzlar ajratilgan.</div>
+      ${d.similar.map((x) => `<div class="card"><div class="small muted">${title(d.ayah)}</div><div class="ar">${mark(d.ayah.words, x.diff_self)}</div>
+        <div class="small muted">${title(x.ayah)} · ${Math.round(x.score * 100)}%${x.score >= 0.999 ? " · aynan bir xil" : ""}</div><div class="ar">${mark(x.ayah.words, x.diff_other)}</div>
+        <button class="btn ghost" data-sp="${x.ayah.id}">🔊</button></div>`).join("")}`);
+    s.querySelectorAll("[data-sp]").forEach((btn) => (btn.onclick = () => playList([d.similar.find((x) => x.ayah.id === +btn.dataset.sp).ayah])));
+  };
+  container.append(b);
+}
+
+// ── Imtihon ──
+async function pageExam(arg) {
+  if (!arg) {
+    const surahs = (await getSurahs()).filter((x) => x.learned > 0);
+    const juzs = [...new Set((await api("/api/progress")).per_juz.filter((j) => j.done).map((j) => j.juz))];
+    view.innerHTML = `<h1>🎓 Imtihon</h1><div class="small muted">Tasodifiy oyat beriladi: oldingi oyatning oxiri koʻrsatiladi, davomini yoddan oʻqing.</div>
+      <div class="card"><a class="btn wide" href="#/exam/learned">Barcha yodlanganlardan</a>
+      ${surahs.length ? `<label class="f"><span>Sura</span><select data-s>${surahs.map((x) => `<option value="${x.id}">${x.id}. ${esc(x.name)} (${x.learned})</option>`).join("")}</select></label><button class="btn" data-gs>Boshlash</button>` : ""}
+      ${juzs.length ? `<label class="f"><span>Pora</span><select data-j>${juzs.map((j) => `<option value="${j}">${j}-pora</option>`).join("")}</select></label><button class="btn" data-gj>Boshlash</button>` : ""}</div>`;
+    const gs = $("[data-gs]"); if (gs) gs.onclick = () => (location.hash = `#/exam/surah:${$("[data-s]").value}`);
+    const gj = $("[data-gj]"); if (gj) gj.onclick = () => (location.hash = `#/exam/juz:${$("[data-j]").value}`);
+    return;
+  }
+  const ex = await api(`/api/exam?scope=${encodeURIComponent(arg)}&n=5`);
+  if (!ex.questions.length) { view.innerHTML = `<h1>🎓 Imtihon</h1><div class="card">Bu boʻlimda yodlangan oyat yoʻq.</div>`; return; }
+  const results = [];
+  let i = 0;
+  const show = () => {
+    const q = ex.questions[i];
+    view.innerHTML = `<h1>🎓 Imtihon ${i + 1}/${ex.questions.length}</h1>
+      <div class="card"><div class="small muted">${esc(q.surah_name)}, ${q.number}-oyat</div>
+        ${q.cue ? `<div class="small">Oldingi oyat shunday tugaydi:</div><div class="ar hint-ar">… ${esc(q.cue)}</div>` : `<div class="small">Bu — sura boshi.</div>`}</div>
+      <div data-check></div><div class="row"><button class="btn ghost" data-reveal>👁 Javob</button><button class="btn ghost" data-skip>➡️ Oʻtkazish</button></div><div data-ans></div>`;
+    const finish = (score) => { results.push({ ayah_id: q.id, score }); i += 1; if (i < ex.questions.length) setTimeout(show, 600); else done(); };
+    $("[data-check]").append(checkBlock(q, { onDone: (r) => { const b = document.createElement("button"); b.className = "btn wide"; b.textContent = "➡️ Keyingi savol"; b.onclick = () => finish(r.score); $("[data-check]").append(b); } }));
+    $("[data-reveal]").onclick = () => { $("[data-ans]").innerHTML = `<div class="card">${ayahHTML(q, { details: false })}</div>`; };
+    $("[data-skip]").onclick = () => finish(0);
+  };
+  const done = async () => {
+    const r = await api("/api/exam", { body: { scope: ex.scope, task_id: ex.task_id, details: results } });
+    showAch(r.achievements);
+    view.innerHTML = `<h1>🎓 Natija</h1><div class="card center"><div class="score">${r.score}/100</div><div class="small muted">${results.length} ta savol</div></div>
+      <div class="list">${results.map((x, k) => `<a href="javascript:void 0"><span>${title(ex.questions[k])}</span><b>${x.score}</b></a>`).join("")}</div>
+      <div class="row" style="margin-top:10px"><a class="btn" href="#/exam">🔁 Yana</a><a class="btn ghost" href="#/today">Bugun</a></div>`;
+  };
+  show();
+}
+
+// ── Ustozga yuborilgan o'qishlar ──
+async function submissionsBlock(el) {
+  let d;
+  try { d = await api("/api/submissions"); } catch (_) { return; }
+  const grades = { good: "✅ Yaxshi", hard: "🤏 Mashq", fail: "❌ Qayta" };
+  const row = (x, teacher) => `<div class="card" data-sub="${x.id}"><div class="row spread"><b>${teacher ? esc(x.student) + " · " : ""}${esc(x.title)}</b><span class="small muted">${fmtDate(x.date && x.date.slice(0, 10))}</span></div>
+    <div class="small">Avtomatik: ${x.score}/100${x.grade ? ` · Ustoz: <b>${grades[x.grade]}</b>` : ""}${x.comment ? ` — <i>${esc(x.comment)}</i>` : ""}</div>
+    ${x.has_audio ? `<button class="btn ghost" data-play-sub="${x.id}">▶ Tinglash</button>` : `<span class="small muted">Ovoz muddati tugagan</span>`}
+    ${teacher ? `<div class="row" style="margin-top:6px"><input placeholder="Izoh (ixtiyoriy)" data-cm="${x.id}">${Object.entries(grades).map(([k, l]) => `<button class="btn ${k === "good" ? "ok" : k === "hard" ? "warn" : "err"}" data-gr="${x.id}:${k}">${l}</button>`).join("")}</div>` : ""}</div>`;
+  el.innerHTML = `${d.incoming.length ? `<h2>📥 Yuborilgan oʻqishlar</h2>${d.incoming.map((x) => row(x, true)).join("")}` : ""}
+    ${d.mine.length ? `<h2>📤 Mening yuborganlarim</h2>${d.mine.map((x) => row(x, false)).join("")}` : ""}`;
+  el.querySelectorAll("[data-play-sub]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await fetch(`/api/submissions/${b.dataset.playSub}/audio`, { headers: { "X-Telegram-Init-Data": tg ? tg.initData : "" } });
+      if (!r.ok) throw new Error(r.status);
+      playUrl(URL.createObjectURL(await r.blob()));
+    } catch (_) { toast("Ovozni ochib boʻlmadi"); } finally { b.disabled = false; }
+  }));
+  el.querySelectorAll("[data-gr]").forEach((b) => (b.onclick = async () => {
+    const [sid, grade] = b.dataset.gr.split(":");
+    const comment = ($(`[data-cm="${sid}"]`) || {}).value || "";
+    await api(`/api/submissions/${sid}/review`, { body: { grade, comment } }); toast("✅ Baho shogirdga yuborildi"); submissionsBlock(el);
+  }));
+}
+PAGES.revision = pageRevision;
+PAGES.exam = pageExam;
+
 
 main();

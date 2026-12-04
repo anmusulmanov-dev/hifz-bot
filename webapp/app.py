@@ -27,7 +27,7 @@ from bot.db.models import Ayah, Group, User
 from bot.db.session import make_engine, make_sessionmaker
 from bot.handlers.common import parse_time, parse_tz
 from bot.services import recite as rc
-from bot.services import srs, surah_audio
+from bot.services import srs, surah_audio, timings
 from bot.services import tajweed_client as tc
 from bot.services.formatting import streaks
 from bot.services.lesson import day_plan
@@ -56,10 +56,46 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         state["first_pages"] = {s_: p for s_, p in rows}
     state["sm"] = sm
     state["bot_username"] = await _bot_username(s.bot_token)
+    import asyncio
+
+    watcher = asyncio.create_task(_watch_bot()) if s.admin_tg_id and s.bot_token else None
     yield
+    if watcher:
+        watcher.cancel()
     await tc.close()
     await engine.dispose()
     state.clear()
+
+
+async def _watch_bot() -> None:
+    """Bot yurak urishini kuzatish: bot yiqilsa (heartbeat yo'q) — adminga to'g'ridan-to'g'ri Bot API orqali."""
+    import asyncio
+
+    from redis.asyncio import Redis
+
+    from bot.services.monitor import HEARTBEAT_KEY, Monitor, alert_text
+
+    mon = Monitor("bot")
+    await asyncio.sleep(240)  # ishga tushganda bot ham endi ko'tarilayotgan bo'lishi mumkin
+    while True:
+        try:
+            redis = Redis.from_url(get_settings().redis_url)
+            try:
+                ok = bool(await redis.exists(HEARTBEAT_KEY))
+            finally:
+                await redis.aclose()
+        except Exception:
+            ok = False
+        ev = mon.check(ok)
+        if ev:
+            bot = _bot()
+            try:
+                await bot.send_message(get_settings().admin_tg_id, alert_text("bot", ev))
+            except Exception:
+                log.warning("cannot alert admin about bot")
+            finally:
+                await bot.session.close()
+        await asyncio.sleep(60)
 
 
 async def _bot_username(token: str) -> str | None:
@@ -159,6 +195,9 @@ def settings_json(u: User) -> dict[str, Any]:
         "show_transliteration": u.show_transliteration,
         "repeat_count": u.repeat_count,
         "review_limit": u.review_limit,
+        "sabqi_days": u.sabqi_days,
+        "manzil_pages": u.manzil_pages,
+        "word_timings": timings.supported(u.reciter),
         "is_admin": bool(get_settings().admin_tg_id and u.tg_id == get_settings().admin_tg_id),
         "tg_id": u.tg_id,
     }
@@ -183,6 +222,8 @@ class SettingsIn(BaseModel):
     show_transliteration: bool | None = None
     repeat_count: int | None = Field(None, ge=1, le=20)
     review_limit: int | None = Field(None, ge=5, le=300)
+    sabqi_days: int | None = Field(None, ge=0, le=30)
+    manzil_pages: int | None = Field(None, ge=0, le=40)
     onboarded: bool | None = None
 
 
@@ -203,7 +244,9 @@ async def save_settings(body: SettingsIn, user: Me) -> dict[str, Any]:
         user.translation = body.translation
         user.show_translation = body.translation != "none"
     restart = body.start_surah is not None or body.direction is not None
-    for f in ("daily_new_ayahs", "start_surah", "direction", "show_transliteration", "repeat_count", "review_limit"):
+    fields = ("daily_new_ayahs", "start_surah", "direction", "show_transliteration", "repeat_count", "review_limit",
+              "sabqi_days", "manzil_pages")  # fmt: skip
+    for f in fields:
         v = getattr(body, f)
         if v is not None:
             setattr(user, f, v)
@@ -287,7 +330,8 @@ async def learned(body: AyahIn, session: Session, user: Me) -> dict[str, Any]:
         raise HTTPException(404, "no ayah")
     day = repo.local_today(user)
     added = await repo.mark_learned(session, quran(), user, body.ayah_id, day)
-    return {"added": added, "due_date": (day + dt.timedelta(days=srs.LADDER[0])).isoformat()}
+    return {"added": added, "due_date": (day + dt.timedelta(days=srs.LADDER[0])).isoformat(),
+            "achievements": await features.achievements_json(session, user)}  # fmt: skip
 
 
 class GradeIn(BaseModel):
@@ -300,7 +344,8 @@ async def grade(body: GradeIn, session: Session, user: Me) -> dict[str, Any]:
     row = await repo.grade(session, user, body.ayah_id, body.result, repo.local_today(user))
     if row is None:
         raise HTTPException(404, "not learned")
-    return {"interval_days": row.interval_days, "due_date": row.due_date.isoformat(), "status": row.status}
+    return {"interval_days": row.interval_days, "due_date": row.due_date.isoformat(), "status": row.status,
+            "achievements": await features.achievements_json(session, user)}  # fmt: skip
 
 
 # ── Ovozli tekshiruv ──
@@ -367,6 +412,8 @@ async def recite(
             for r in rc.top_rules(summary.rule_errors, 4)
         ],  # fmt: skip
         "graded": graded,
+        "achievements": await features.achievements_json(session, user),
+        "can_share": bool(await repo.teachers_of(session, user.id)),
     }
 
 
@@ -444,11 +491,17 @@ async def groups(session: Session, user: Me) -> dict[str, Any]:
         task_rows = []
         for tk in tasks:
             per = []
+            exam_scores = await repo.exam_results_for_task(session, tk.id) if tk.kind == "exam" else {}
             for s in students:
+                if tk.kind == "exam":
+                    sc = exam_scores.get(s.id)
+                    per.append({"name": s.first_name or f"#{s.id}", "done": sc or 0, "total": 100,
+                                "exam": sc})  # fmt: skip
+                    continue
                 done, total = views.task_completion(range(tk.ayah_from, tk.ayah_to + 1),
                                                     await repo.task_done_ayahs(session, s.id, tk))  # fmt: skip
                 per.append({"name": s.first_name or f"#{s.id}", "done": done, "total": total})
-            task_rows.append({"id": tk.id, "range": await _label(session, tk.ayah_from, tk.ayah_to),
+            task_rows.append({"id": tk.id, "kind": tk.kind, "range": await _label(session, tk.ayah_from, tk.ayah_to),
                               "due": tk.due_date.isoformat(), "note": tk.note, "students": per})  # fmt: skip
         teaching.append({
             "id": g.id, "name": g.name, "students": st_rows, "tasks": task_rows,
@@ -458,7 +511,8 @@ async def groups(session: Session, user: Me) -> dict[str, Any]:
     for tk, g in await repo.active_tasks(session, user.id, day):
         done, total = views.task_completion(range(tk.ayah_from, tk.ayah_to + 1),
                                             await repo.task_done_ayahs(session, user.id, tk))  # fmt: skip
-        my_tasks.append({"id": tk.id, "group": g.name, "range": await _label(session, tk.ayah_from, tk.ayah_to),
+        label = await _label(session, tk.ayah_from, tk.ayah_to)
+        my_tasks.append({"id": tk.id, "kind": tk.kind, "group": g.name, "range": label,
                          "first": tk.ayah_from, "last": tk.ayah_to, "due": tk.due_date.isoformat(),
                          "note": tk.note, "done": done, "total": total})  # fmt: skip
     return {"teaching": teaching, "studying": studying, "tasks": my_tasks}
@@ -476,6 +530,7 @@ async def create_group(body: GroupIn, session: Session, user: Me) -> dict[str, A
 
 class TaskIn(BaseModel):
     spec: str = Field(max_length=300)  # "67:1-10 05.12 izoh"
+    kind: Literal["memorize", "exam"] = "memorize"
 
 
 @app.post("/api/groups/{gid}/tasks")
@@ -491,6 +546,7 @@ async def create_task(gid: int, body: TaskIn, session: Session, user: Me) -> dic
     if first is None or last is None or last - first + 1 > 30:
         raise HTTPException(400, "bad range")
     tk = await repo.add_task(session, gid, first, last, spec.due, spec.note)
+    tk.kind = body.kind
     await _notify_students(session, gid, tk.id)
     return {"id": tk.id}
 
@@ -533,6 +589,9 @@ async def healthz() -> dict[str, str]:
     return {"status": "ok" if "quran" in state else "loading"}
 
 
+from webapp import features  # noqa: E402  (Session/Me yuqorida aniqlangan)
+
+app.include_router(features.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 app.mount("/fonts", StaticFiles(directory=FONTS), name="fonts")
 

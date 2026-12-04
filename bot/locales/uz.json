@@ -333,5 +333,18 @@
   "task.remind": "📝 Vazifa: <b>{range}</b> — muddat {when} ({done}/{total}, «{group}»)",
   "task.today": "bugun",
   "task.tomorrow": "ertaga",
-  "webapp.btn": "📱 Ilovani ochish"
+  "webapp.btn": "📱 Ilovani ochish",
+  "ach.new": "🏅 Yangi yutuq: {icon} <b>{title}</b>!",
+  "exam.none": "Imtihon uchun avval bir nechta oyat yodlang.",
+  "exam.q": [
+    "🎓 <b>Imtihon</b> · {title}",
+    "",
+    "{cue}",
+    "",
+    "Shu oyatni yoddan oʻqib, ovozli xabar yuboring."
+  ],
+  "exam.cue_prev": "Oldingi oyat shunday tugaydi: <b>{words} …</b>",
+  "exam.cue_start": "Bu — sura boshi.",
+  "today.revision": "🔄 Sabqi: {sabqi} oyat · Manzil: {manzil} sahifa",
+  "webapp.open": "📱 Ilovada ochish"
 }

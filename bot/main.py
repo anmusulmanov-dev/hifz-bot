@@ -53,6 +53,7 @@ COMMANDS = [
     ("progress", "Progress va streak"),
     ("tekshir", "Oyatni o'qib tekshirish: /tekshir 2:255"),
     ("sura", "Sura va oyatni tanlash"),
+    ("imtihon", "Yodlanganlardan tasodifiy imtihon"),
     ("vazifalar", "Ustoz bergan vazifalar"),
     ("guruhlarim", "Guruhlar (ustoz-shogird)"),
     ("sozlamalar", "Sozlamalar"),

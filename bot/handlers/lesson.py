@@ -101,6 +101,7 @@ async def on_learned(
             cb.message.chat.id, t("card.learned", surah=escape(quran.surah_names[key[0]]), ayah=key[1])
         )
     await session.flush()
+    await flow.celebrate(bot, session, quran, cb.message.chat.id, user)
     await flow.advance(bot, session, quran, state, cb.message.chat.id, user)
 
 

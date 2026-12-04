@@ -177,6 +177,21 @@ Servis faqat serverning oʻzida (`127.0.0.1:8020`) tinglaydi; tashqariga **Cloud
    Bot chat pastidagi menyu tugmasini («📱 Ilova») oʻzi qoʻyadi.
 4. Ixtiyoriy: @BotFather → `/newapp` bilan `t.me/<bot>/app` koʻrinishidagi havola.
 
+## Hifz usullari va qoʻshimcha funksiyalar
+
+- **Sabaq – sabqi – manzil.** Sabaq — kunlik yangi dars. Sabqi — oxirgi N kunda yodlanganlar har kuni bir marta
+  (Sozlamalar → Sabqi, standart 7 kun). Manzil — eski yod kuniga M sahifadan aylanib turadi (standart oʻchiq).
+- **Imtihon** (`/imtihon`, Mini App → Progress → 🎓): tasodifiy oyat, oldingi oyat oxiri koʻrsatiladi, javob ovoz bilan
+  tekshiriladi. Ustoz «Imtihon» turidagi vazifa bera oladi — natijalar guruh panelida.
+- **Oʻxshash oyatlar (mutashobihot).** Qurʼon importidan keyin bir marta hisoblanadi:
+  `docker compose run --rm bot python -m scripts.build_similar` (≈1 soniya).
+- **Ustozga yuborilgan oʻqishlar.** Shogird oʻzi bosgandagina yuboriladi; ustoz Mini App'da tinglab, baho va izoh
+  qoldiradi. Ovoz 30 kundan keyin avtomatik oʻchiriladi (natija qoladi).
+- **Yutuqlar, manzil aylanishlari, guruh ichidagi haftalik reyting.**
+- **Soʻzma-soʻz yoritish** (Mini App): quran.com soʻz vaqtlari mavjud 10 ta qori uchun.
+- **Monitoring.** Bot har daqiqada tajvid servisi va Mini App'ni tekshiradi; Mini App esa botni (Redis'dagi yurak
+  urishi orqali). 3 daqiqa javob boʻlmasa yoki tiklansa — `ADMIN_TG_ID` ga xabar.
+
 ## Botni yangilash
 
 ```bash
@@ -278,6 +293,7 @@ Barcha matnlar `bot/locales/uz.json` da, tajvid qoidalari esa `bot/texts/tajweed
 | [HisnLabs Tajweed v2](https://huggingface.co/Hisnlabs/tajweed-v2) ([kod](https://github.com/HisnLabs/tajweed)) — model va `imam.py` rule engine | tajvid servisi | Apache-2.0 |
 | [tarteel-ai/whisper-base-ar-quran](https://huggingface.co/tarteel-ai/whisper-base-ar-quran) — modelning asosi | HisnLabs orqali | Apache-2.0 |
 | [obadx/muaalem-model-v3_2](https://huggingface.co/obadx/muaalem-model-v3_2) — o'qituvchi model (distillyatsiya) | HisnLabs orqali | MIT |
+| [quran.com](https://quran.com) — soʻz vaqtlari (segments) va tajvid belgilari | Mini App | quran.com foydalanish shartlari |
 | [quran-transcript](https://github.com/obadx/quran-transcript) — fonetizator | tajvid servisi, transliteratsiya | MIT |
 | aiogram, SQLAlchemy, Alembic, FastAPI, onnxruntime, APScheduler, httpx, pydantic | kutubxonalar | MIT / Apache-2.0 / BSD |
 

@@ -694,3 +694,202 @@ async def blocked_count(session: AsyncSession) -> int:
 async def broadcast_targets(session: AsyncSession) -> list[int]:
     q = select(User.tg_id).where(User.is_active.is_(True), User.is_blocked.is_(False))
     return list((await session.scalars(q)).all())
+
+
+# ── Sabqi / manzil ──
+
+
+async def learned_dates(session: AsyncSession, user: User) -> dict[int, dt.date]:
+    tz = ZoneInfo(user.timezone)
+    rows = (
+        await session.execute(select(UserAyah.ayah_id, UserAyah.first_learned_at).where(UserAyah.user_id == user.id))
+    ).all()
+    return {a: (t.astimezone(tz).date() if t else dt.date.min) for a, t in rows}
+
+
+async def learned_per_page(session: AsyncSession, user_id: int) -> dict[int, int]:
+    rows = (
+        await session.execute(
+            select(Ayah.page, func.count())
+            .join(UserAyah, UserAyah.ayah_id == Ayah.id)
+            .where(UserAyah.user_id == user_id)
+            .group_by(Ayah.page)
+        )
+    ).all()
+    return {p: n for p, n in rows}
+
+
+async def page_totals(session: AsyncSession) -> dict[int, int]:
+    return {p: n for p, n in (await session.execute(select(Ayah.page, func.count()).group_by(Ayah.page))).all()}
+
+
+async def mark_revision(session: AsyncSession, user_id: int, day: dt.date, sabqi: bool = False, pages: int = 0) -> None:
+    lg = await session.get(DailyLog, (user_id, day))
+    if lg is None:
+        lg = DailyLog(user_id=user_id, date=day, new_count=0, review_count=0, recite_count=0, sabqi_done=False,
+                      manzil_done=0)  # fmt: skip
+        session.add(lg)
+    if sabqi:
+        lg.sabqi_done = True
+    lg.manzil_done = (lg.manzil_done or 0) + pages
+    await session.flush()
+
+
+# ── O'xshash oyatlar ──
+
+
+async def similar_for(session: AsyncSession, ayah_id: int) -> list[tuple[Ayah, float]]:
+    from bot.db.models import SimilarAyah
+
+    rows = (
+        await session.execute(
+            select(Ayah, SimilarAyah.score)
+            .join(SimilarAyah, SimilarAyah.other_id == Ayah.id)
+            .where(SimilarAyah.ayah_id == ayah_id)
+            .order_by(SimilarAyah.score.desc(), Ayah.id)
+        )
+    ).all()
+    return [(a, float(sc)) for a, sc in rows]
+
+
+async def similar_counts(session: AsyncSession, ids: list[int]) -> dict[int, int]:
+    from bot.db.models import SimilarAyah
+
+    if not ids:
+        return {}
+    q = select(SimilarAyah.ayah_id, func.count()).where(SimilarAyah.ayah_id.in_(ids)).group_by(SimilarAyah.ayah_id)
+    return {a: n for a, n in (await session.execute(q)).all()}
+
+
+# ── Yutuqlar ──
+
+
+async def achievement_codes(session: AsyncSession, user_id: int) -> dict[str, dt.datetime]:
+    from bot.db.models import UserAchievement
+
+    rows = (await session.execute(select(UserAchievement.code, UserAchievement.earned_at).where(
+        UserAchievement.user_id == user_id))).all()  # fmt: skip
+    return {c: t for c, t in rows}
+
+
+async def check_achievements(session: AsyncSession, quran: QuranCache, user: User) -> list[str]:
+    """Yangi qo'lga kiritilgan yutuqlar kodlari (bazaga yoziladi)."""
+    from bot.db.models import ExamResult, UserAchievement
+    from bot.services import hifz
+    from bot.services.formatting import streaks
+
+    today = local_today(user)
+    p = await progress(session, user.id, today)
+    recs = int(await session.scalar(select(func.count()).where(RecitationAttempt.user_id == user.id)) or 0)
+    perfect = int(
+        await session.scalar(
+            select(func.count()).where(RecitationAttempt.user_id == user.id, RecitationAttempt.score >= 100)
+        )
+        or 0
+    )
+    best_exam = int(await session.scalar(select(func.max(ExamResult.score)).where(ExamResult.user_id == user.id)) or 0)
+    st = hifz.Stats(
+        learned=p.learned,
+        total_ayahs=quran.index.total,
+        streak=streaks(await active_days(session, user.id), today)[0],
+        recitations=recs,
+        perfect=perfect,
+        manzil_cycles=user.manzil_cycles,
+        best_exam=best_exam,
+        surahs_done=[s for s, n in p.per_surah.items() if n >= quran.surah_counts.get(s, 10**9)],
+        juz_done=[j for j, n in p.per_juz.items() if n >= quran.juz_totals.get(j, 10**9)],
+    )
+    have = await achievement_codes(session, user.id)
+    new = sorted(hifz.earned(st) - set(have))
+    for code in new:
+        session.add(UserAchievement(user_id=user.id, code=code))
+    if new:
+        await session.flush()
+    return new
+
+
+# ── Imtihon ──
+
+
+async def save_exam(session: AsyncSession, user: User, scope: str, details: list[dict], task_id: int | None) -> int:
+    from bot.db.models import ExamResult
+
+    scores = [int(d.get("score", 0)) for d in details]
+    avg = round(sum(scores) / len(scores)) if scores else 0
+    session.add(ExamResult(user_id=user.id, task_id=task_id, scope=scope, questions=len(details), score=avg,
+                           details=details))  # fmt: skip
+    await session.flush()
+    return avg
+
+
+async def exam_results_for_task(session: AsyncSession, task_id: int) -> dict[int, int]:
+    """task_id → {user_id: eng yaxshi ball}."""
+    from bot.db.models import ExamResult
+
+    q = select(ExamResult.user_id, func.max(ExamResult.score)).where(ExamResult.task_id == task_id).group_by(
+        ExamResult.user_id)  # fmt: skip
+    return {u: s for u, s in (await session.execute(q)).all()}
+
+
+async def recent_exams(session: AsyncSession, user_id: int, limit: int = 5) -> list:
+    from bot.db.models import ExamResult
+
+    q = select(ExamResult).where(ExamResult.user_id == user_id).order_by(ExamResult.created_at.desc()).limit(limit)
+    return list((await session.scalars(q)).all())
+
+
+# ── Ustozga yuborilgan o'qishlar ──
+
+
+async def add_submission(session: AsyncSession, student: User, ayah_id: int, ayah_to: int | None, score: int,
+                         summary: dict, audio: bytes | None = None, mime: str | None = None,
+                         tg_file_ids: list[str] | None = None) -> int:  # fmt: skip
+    from bot.db.models import Submission
+
+    sub = Submission(student_id=student.id, ayah_id=ayah_id, ayah_to=ayah_to, score=score, summary=summary,
+                     audio=audio, mime=mime, tg_file_ids=tg_file_ids)  # fmt: skip
+    session.add(sub)
+    await session.flush()
+    return sub.id
+
+
+async def teacher_student_ids(session: AsyncSession, teacher_id: int) -> set[int]:
+    """Ustoz bo'lgan guruhlardagi shogirdlar."""
+    sub = select(GroupMember.group_id).where(GroupMember.user_id == teacher_id, GroupMember.role == "teacher")
+    q = select(GroupMember.user_id).where(GroupMember.group_id.in_(sub), GroupMember.role == "student")
+    return set((await session.scalars(q)).all())
+
+
+async def submissions_for_teacher(session: AsyncSession, teacher_id: int, limit: int = 50) -> list:
+    from bot.db.models import Submission
+
+    ids = await teacher_student_ids(session, teacher_id)
+    if not ids:
+        return []
+    q = (select(Submission, User).join(User, User.id == Submission.student_id)
+         .where(Submission.student_id.in_(ids)).order_by(Submission.created_at.desc()).limit(limit))  # fmt: skip
+    return list((await session.execute(q)).all())
+
+
+async def submissions_of_student(session: AsyncSession, student_id: int, limit: int = 20) -> list:
+    from bot.db.models import Submission
+
+    q = select(Submission).where(Submission.student_id == student_id).order_by(Submission.created_at.desc())
+    return list((await session.scalars(q.limit(limit))).all())
+
+
+# ── Guruh reytingi ──
+
+
+async def group_week_rows(session: AsyncSession, group_id: int, today: dt.date) -> list[tuple[str, int, int, int]]:
+    start = today - dt.timedelta(days=6)
+    members = await group_members(session, group_id)
+    rows = []
+    for u in members:
+        lg = (await session.execute(
+            select(func.coalesce(func.sum(DailyLog.new_count), 0), func.coalesce(func.sum(DailyLog.review_count), 0),
+                   func.coalesce(func.sum(DailyLog.recite_count), 0))
+            .where(DailyLog.user_id == u.id, DailyLog.date >= start, DailyLog.date <= today))).one()  # fmt: skip
+        rows.append((u.first_name or (f"@{u.username}" if u.username else f"#{u.id}"), int(lg[0]), int(lg[1]),
+                     int(lg[2])))  # fmt: skip
+    return rows
