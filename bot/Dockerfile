@@ -12,6 +12,7 @@ COPY alembic.ini /app/
 COPY migrations /app/migrations
 COPY scripts /app/scripts
 COPY bot /app/bot
+COPY webapp /app/webapp
 
 RUN useradd --create-home --uid 10001 app
 USER app

@@ -251,3 +251,20 @@ async def test_weekly_report_on_sunday(db, monkeypatch):
     assert "Yangi oyatlar: <b>3</b>" in report and "oʻrtacha 80/100" in report
     assert "Faol kunlar: 3/7" in report and "Gʻunna (4 marta)" in report
     assert await reminders.tick(bot, sm, now=at(sunday, 20, 1)) == 0  # takrorlanmaydi
+
+
+async def test_morning_reminder_lists_task_due_tomorrow(db):
+    sm = db
+    async with sm() as s:
+        teacher = await repo.get_or_create_user(s, 500, "Ustoz", None)
+        student = await repo.get_or_create_user(s, 501, "Shogird", None)
+        student.onboarded, student.timezone = True, "Asia/Tashkent"
+        await s.flush()
+        g = await repo.create_group(s, teacher, "Halqa", "code1")
+        await repo.join_group(s, g, student)
+        await repo.add_task(s, g.id, 1, 3, DAY1 + dt.timedelta(days=1), None)
+        await s.commit()
+    bot = FakeBot()
+    assert await reminders.tick(bot, sm, now=at(DAY1, 6, 0)) == 1
+    msg = bot.texts()[-1]
+    assert "📝 Vazifa: <b>An-Naba 1–3</b> — muddat ertaga (0/3" in msg

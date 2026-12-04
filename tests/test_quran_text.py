@@ -91,3 +91,16 @@ def test_clean_translation_cyrillic():
 
 def test_simple_text():
     assert qt.simple_text("ٱلْحَمْدُ لِلَّهِ") == "الحمد لله"
+
+
+def test_uzbek_surah_names():
+    from bot.texts.surah_names_uz import SURAH_NAMES_UZ, surah_name_uz
+
+    assert len(SURAH_NAMES_UZ) == 114 and len(set(SURAH_NAMES_UZ)) == 114
+    assert (surah_name_uz(1), surah_name_uz(2), surah_name_uz(78), surah_name_uz(114)) == (
+        "Fotiha",
+        "Baqara",
+        "Nabaʼ",
+        "Nos",
+    )
+    assert all("'" not in n and "`" not in n for n in SURAH_NAMES_UZ)  # oʻ/gʻ va ʼ to'g'ri belgilarda

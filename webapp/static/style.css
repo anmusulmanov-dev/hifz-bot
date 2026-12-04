@@ -1,0 +1,175 @@
+@font-face {
+  font-family: "Amiri Quran";
+  src: url("/fonts/AmiriQuran-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  --bg: var(--tg-theme-bg-color, #fffdf5);
+  --bg2: var(--tg-theme-secondary-bg-color, #f3efe2);
+  --text: var(--tg-theme-text-color, #1a1a1a);
+  --hint: var(--tg-theme-hint-color, #8a8a8a);
+  --link: var(--tg-theme-link-color, #2a7ab0);
+  --btn: var(--tg-theme-button-color, #2a7ab0);
+  --btn-text: var(--tg-theme-button-text-color, #fff);
+  --ok: #2e9e5b;
+  --warn: #e0a106;
+  --err: #d8343d;
+  --ar-size: 30px;
+  /* tajvid ranglari (quran.com) */
+  --tj-silent: #a0a0a0;
+  --tj-madd2: #537fff;
+  --tj-madd246: #4050ff;
+  --tj-madd45: #2144c1;
+  --tj-madd6: #000ebc;
+  --tj-qalqala: #dd0008;
+  --tj-ikhfa: #9400a8;
+  --tj-ikhfa-sh: #d500b7;
+  --tj-iqlab: #0096dc;
+  --tj-idgham-g: #169777;
+  --tj-idgham: #169200;
+  --tj-idgham-sh: #58b800;
+  --tj-ghunna: #ff7e1e;
+}
+html.dark {
+  --tj-silent: #8c8c8c;
+  --tj-madd2: #86a6ff;
+  --tj-madd246: #7f8bff;
+  --tj-madd45: #6c8cff;
+  --tj-madd6: #8f97ff;
+  --tj-qalqala: #ff5c63;
+  --tj-ikhfa: #d36cff;
+  --tj-ikhfa-sh: #ff6fe3;
+  --tj-iqlab: #47c0ff;
+  --tj-idgham-g: #3fd0a8;
+  --tj-idgham: #5fd34a;
+  --tj-idgham-sh: #9be04d;
+  --tj-ghunna: #ffa35c;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+}
+main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 4px 0 12px; }
+h2 { font-size: 17px; margin: 18px 0 8px; }
+a { color: var(--link); }
+.muted { color: var(--hint); }
+.center { text-align: center; padding: 30px 0; }
+.small { font-size: 13px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.spread { justify-content: space-between; }
+.card { background: var(--bg2); border-radius: 14px; padding: 12px 14px; margin: 10px 0; }
+.btn {
+  border: 0; border-radius: 10px; padding: 10px 14px; font-size: 15px; cursor: pointer;
+  background: var(--btn); color: var(--btn-text);
+}
+.btn.ghost { background: transparent; color: var(--link); border: 1px solid color-mix(in srgb, var(--link) 40%, transparent); }
+.btn.ok { background: var(--ok); color: #fff; }
+.btn.warn { background: var(--warn); color: #fff; }
+.btn.err { background: var(--err); color: #fff; }
+.btn.wide { width: 100%; margin-top: 8px; }
+.btn:disabled { opacity: .5; }
+input, select { font: inherit; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--bg2); background: var(--bg); color: var(--text); width: 100%; }
+label.f { display: block; margin: 10px 0; }
+label.f > span { display: block; font-size: 13px; color: var(--hint); margin-bottom: 4px; }
+
+/* Arabcha matn */
+.ar {
+  font-family: "Amiri Quran", "Scheherazade New", serif;
+  font-size: var(--ar-size);
+  line-height: 2.15;
+  direction: rtl;
+  text-align: justify;
+  text-align-last: right;
+  word-spacing: .08em;
+}
+.ar .w { border-radius: 6px; }
+.ayah { cursor: pointer; border-radius: 8px; }
+.ayah.playing { background: color-mix(in srgb, var(--btn) 16%, transparent); }
+.ayah.learned .end { color: var(--ok); }
+.end { color: #8a7448; font-size: .8em; padding: 0 .15em; white-space: nowrap; }
+.tj-ham_wasl, .tj-laam_shamsiyah, .tj-slnt { color: var(--tj-silent); }
+.tj-madda_normal { color: var(--tj-madd2); }
+.tj-madda_permissible { color: var(--tj-madd246); }
+.tj-madda_obligatory { color: var(--tj-madd45); }
+.tj-madda_necessary { color: var(--tj-madd6); }
+.tj-qalaqah { color: var(--tj-qalqala); }
+.tj-ikhafa { color: var(--tj-ikhfa); }
+.tj-ikhafa_shafawi { color: var(--tj-ikhfa-sh); }
+.tj-iqlab { color: var(--tj-iqlab); }
+.tj-idgham_ghunnah { color: var(--tj-idgham-g); }
+.tj-idgham_wo_ghunnah { color: var(--tj-idgham); }
+.tj-idgham_shafawi { color: var(--tj-idgham-sh); }
+.tj-idgham_mutajanisayn, .tj-idgham_mutaqaribayn { color: var(--tj-silent); }
+.tj-ghunnah { color: var(--tj-ghunna); }
+html.plain .ar [class^="tj-"] { color: inherit; }
+
+.surah-head { text-align: center; margin: 14px 0 6px; padding: 6px; border-radius: 10px; background: var(--bg2); }
+.surah-head .ar { text-align: center; text-align-last: center; font-size: calc(var(--ar-size) * .9); line-height: 1.6; }
+.bism { text-align: center !important; text-align-last: center !important; }
+.translit { font-style: italic; margin-top: 6px; }
+.translation { margin-top: 6px; }
+.hint-ar { font-size: calc(var(--ar-size) * 1.05); }
+
+/* Natija */
+.res .w { padding: 0 .12em; }
+.res .s-ok { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.res .s-warning { background: color-mix(in srgb, var(--warn) 30%, transparent); }
+.res .s-error, .res .s-missing { background: color-mix(in srgb, var(--err) 28%, transparent); text-decoration: underline wavy var(--err); }
+.score { font-size: 28px; font-weight: 700; }
+.remarks { margin: 8px 0 0; padding-left: 18px; }
+.remarks li { margin: 3px 0; }
+
+/* Yozib olish */
+.rec { display: flex; align-items: center; gap: 10px; }
+.rec .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--err); animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+
+/* Progress */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat { background: var(--bg2); border-radius: 12px; padding: 10px; text-align: center; }
+.stat b { display: block; font-size: 22px; }
+.bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--hint) 25%, transparent); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--ok); }
+.juz { display: grid; grid-template-columns: 34px 1fr 54px; gap: 8px; align-items: center; font-size: 13px; margin: 3px 0; }
+.grid114 { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 4px; }
+.grid114 div { aspect-ratio: 1; border-radius: 6px; font-size: 11px; display: flex; align-items: center; justify-content: center; background: var(--bg2); color: var(--hint); }
+.heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 12px); gap: 3px; overflow-x: auto; }
+.heat i { width: 12px; height: 12px; border-radius: 3px; background: color-mix(in srgb, var(--hint) 22%, transparent); }
+.heat i.on { background: var(--ok); }
+.week { display: inline-flex; gap: 2px; }
+.week i { width: 10px; height: 10px; border-radius: 2px; background: color-mix(in srgb, var(--hint) 22%, transparent); }
+.week i.on { background: var(--ok); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+td, th { padding: 6px 4px; border-bottom: 1px solid var(--bg2); text-align: left; vertical-align: top; }
+
+/* Navigatsiya */
+nav#tabs {
+  position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--bg2);
+  padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid color-mix(in srgb, var(--hint) 20%, transparent);
+}
+nav#tabs[hidden], .sheet[hidden], .toast[hidden] { display: none; }
+nav#tabs a { flex: 1; text-align: center; padding: 7px 0 8px; font-size: 11px; color: var(--hint); text-decoration: none; }
+nav#tabs a span { display: block; font-size: 20px; }
+nav#tabs a.on { color: var(--btn); }
+.pager { position: sticky; top: 0; background: var(--bg); padding: 6px 0; z-index: 2; }
+.chip { display: inline-block; padding: 4px 10px; border-radius: 14px; background: var(--bg2); font-size: 13px; margin: 2px; cursor: pointer; }
+.chip.on { background: var(--btn); color: var(--btn-text); }
+.list a { display: flex; justify-content: space-between; padding: 10px 4px; border-bottom: 1px solid var(--bg2); color: var(--text); text-decoration: none; }
+
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; max-height: 82vh; overflow: auto; z-index: 10;
+  background: var(--bg); border-radius: 18px 18px 0 0; box-shadow: 0 -6px 30px rgba(0,0,0,.25);
+  padding: 14px 14px calc(18px + env(safe-area-inset-bottom));
+}
+.sheet .close { float: right; font-size: 22px; background: none; border: 0; color: var(--hint); cursor: pointer; }
+.toast {
+  position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); z-index: 20;
+  background: rgba(30,30,30,.92); color: #fff; padding: 9px 14px; border-radius: 10px; font-size: 14px; max-width: 90vw;
+}

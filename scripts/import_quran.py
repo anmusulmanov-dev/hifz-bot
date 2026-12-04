@@ -30,6 +30,7 @@ from bot.db.models import Ayah, Surah
 from bot.db.session import make_engine, make_sessionmaker
 from bot.services import quran_text as qt
 from bot.services.translit import transliterate
+from bot.texts.surah_names_uz import surah_name_uz
 
 log = logging.getLogger("import")
 
@@ -140,7 +141,7 @@ def build_rows(
         {
             "id": m.index,
             "name_ar": m.name_ar,
-            "name_uz": m.tname,
+            "name_uz": surah_name_uz(m.index),
             "ayah_count": m.ayas,
             "revelation_place": m.type.lower(),
         }

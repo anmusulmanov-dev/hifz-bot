@@ -11,5 +11,9 @@ tzdata==2024.2
 uharfbuzz==0.57.0
 freetype-py==2.5.1
 Pillow==13.0.0
+# Telegram Mini App (webapp/)
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
 # faqat import skripti uchun (transliteratsiya fonetik skriptdan yasaladi)
 quran-transcript==0.7.1

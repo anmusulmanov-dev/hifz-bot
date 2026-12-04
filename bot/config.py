@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     default_reciter: str = "Alafasy_128kbps"
     log_level: str = "INFO"
     evening_reminder_hour: int = Field(default=21, ge=0, le=23)
+    webapp_url: str = ""  # Mini App manzili (https://hifz.laern.net.uz); bo'sh bo'lsa menyu tugmasi qo'yilmaydi
     broadcast_rate: float = 25.0  # xabar/soniya (Telegram cheklovi ~30)
 
     @field_validator("admin_tg_id", mode="before")

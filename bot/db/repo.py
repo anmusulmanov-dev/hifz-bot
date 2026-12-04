@@ -536,3 +536,60 @@ async def cached_images(session: AsyncSession, prefix: str) -> list[str]:
 async def save_image(session: AsyncSession, key: str, file_id: str) -> None:
     stmt = insert(ImageCache).values(key=key, tg_file_id=file_id)
     await session.execute(stmt.on_conflict_do_update(index_elements=[ImageCache.key], set_={"tg_file_id": file_id}))
+
+
+# ── Mini App va vazifalar ──
+
+
+async def page_ayahs(session: AsyncSession, page: int) -> list[Ayah]:
+    return list((await session.scalars(select(Ayah).where(Ayah.page == page).order_by(Ayah.id))).all())
+
+
+async def surah_first_page(session: AsyncSession, surah: int) -> int | None:
+    return await session.scalar(select(func.min(Ayah.page)).where(Ayah.surah_id == surah))
+
+
+async def learned_per_surah(session: AsyncSession, user_id: int) -> dict[int, int]:
+    rows = (
+        await session.execute(
+            select(Ayah.surah_id, func.count())
+            .join(UserAyah, UserAyah.ayah_id == Ayah.id)
+            .where(UserAyah.user_id == user_id)
+            .group_by(Ayah.surah_id)
+        )
+    ).all()
+    return {s: n for s, n in rows}
+
+
+async def group_tasks(session: AsyncSession, group_id: int, limit: int = 20) -> list[GroupTask]:
+    q = select(GroupTask).where(GroupTask.group_id == group_id).order_by(GroupTask.due_date.desc(), GroupTask.id.desc())
+    return list((await session.scalars(q.limit(limit))).all())
+
+
+async def task_done_ayahs(session: AsyncSession, user_id: int, task: GroupTask) -> set[int]:
+    """Vazifa oralig'idagi oyatlardan shogird yodlaganlari yoki vazifa berilgandan keyin o'qib tekshirganlari."""
+    learned = (
+        await session.scalars(
+            select(UserAyah.ayah_id).where(
+                UserAyah.user_id == user_id, UserAyah.ayah_id >= task.ayah_from, UserAyah.ayah_id <= task.ayah_to
+            )
+        )
+    ).all()
+    recited = (
+        await session.scalars(
+            select(RecitationAttempt.ayah_id).where(
+                RecitationAttempt.user_id == user_id,
+                RecitationAttempt.ayah_id >= task.ayah_from,
+                RecitationAttempt.ayah_id <= task.ayah_to,
+                RecitationAttempt.created_at >= task.created_at,
+            )
+        )
+    ).all()
+    return set(learned) | set(recited)
+
+
+async def tasks_due_soon(session: AsyncSession, user_id: int, today: dt.date) -> list[tuple[GroupTask, Group]]:
+    """Bugun yoki ertaga muddati tugaydigan vazifalar (ertalabki eslatma uchun)."""
+    return [
+        (tk, g) for tk, g in await active_tasks(session, user_id, today) if tk.due_date <= today + dt.timedelta(days=1)
+    ]

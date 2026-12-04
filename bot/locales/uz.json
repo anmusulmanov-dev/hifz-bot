@@ -328,5 +328,10 @@
   "surah.caption": "🎧 {name} — {reciter}",
   "surah.preparing": "⏳ «{name}» surasi tayyorlanmoqda… Katta suralar birinchi marta 1–2 daqiqa olishi mumkin, keyin darhol keladi.",
   "surah.preparing_short": "⏳ Tayyorlanmoqda…",
-  "surah.unavailable": "🔇 Toʻliq sura audiosini hozir olib boʻlmadi. Birozdan soʻng qayta urinib koʻring."
+  "surah.unavailable": "🔇 Toʻliq sura audiosini hozir olib boʻlmadi. Birozdan soʻng qayta urinib koʻring.",
+  "today.more": "➕ Yana bir oyat",
+  "task.remind": "📝 Vazifa: <b>{range}</b> — muddat {when} ({done}/{total}, «{group}»)",
+  "task.today": "bugun",
+  "task.tomorrow": "ertaga",
+  "webapp.btn": "📱 Ilovani ochish"
 }

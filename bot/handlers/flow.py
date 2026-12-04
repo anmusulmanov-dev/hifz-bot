@@ -206,8 +206,8 @@ async def advance(
         await bot.send_message(chat_id, t("review.done") if done_rev else t("review.none"))
         return
 
-    # 2) yangi dars
-    if done_new < user.daily_new_ayahs:
+    # 2) yangi dars (kunlik hajm + bugun "➕ Yana bir oyat" bilan qo'shilganlar)
+    if done_new < user.daily_new_ayahs + int(day.get("extra", 0)):
         nxt = await repo.next_new_ayah_ids(session, quran, user, 1, set(day["skip"]))
         if nxt:
             await send_new_card(bot, session, quran, chat_id, user, nxt[0])
@@ -222,7 +222,14 @@ async def advance(
         day["linked"] = True
         await _save_day(state, day)
         await send_link(bot, session, quran, chat_id, user, learned)
-    await bot.send_message(chat_id, t("today.nothing"))
+    await bot.send_message(chat_id, t("today.nothing"), reply_markup=ikb.more_new())
+
+
+async def add_extra(state: FSMContext, user: User) -> None:
+    """➕ Yana bir oyat: bugungi yangi oyatlar chegarasini 1 taga oshirish."""
+    day = await _day_state(state, repo.local_today(user).isoformat())
+    day["extra"] = int(day.get("extra", 0)) + 1
+    await _save_day(state, day)
 
 
 async def send_link(

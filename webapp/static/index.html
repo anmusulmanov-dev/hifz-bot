@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hifz</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/static/style.css?v=2">
+</head>
+<body>
+  <main id="view" aria-live="polite"><div class="center muted">Yuklanmoqda…</div></main>
+  <nav id="tabs" hidden>
+    <a href="#/today" data-tab="today"><span>📅</span>Bugun</a>
+    <a href="#/mushaf" data-tab="mushaf"><span>📖</span>Musʼhaf</a>
+    <a href="#/progress" data-tab="progress"><span>📊</span>Progress</a>
+    <a href="#/groups" data-tab="groups"><span>👥</span>Guruh</a>
+    <a href="#/settings" data-tab="settings"><span>⚙️</span>Sozlama</a>
+  </nav>
+  <div id="sheet" class="sheet" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+  <audio id="player" preload="none"></audio>
+  <script src="/static/app.js?v=2"></script>
+</body>
+</html>

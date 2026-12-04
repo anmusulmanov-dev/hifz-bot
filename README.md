@@ -43,6 +43,7 @@ Telegram bot shaxsiy hifz murabbiyi vazifasini bajaradi:
 | `postgres` | PostgreSQL 16 |
 | `redis` | Redis 7 (FSM holati) |
 | `backup` | har kuni `pg_dump`, 7 kun saqlanadi |
+| `webapp` | Telegram Mini App: FastAPI + statik frontend, faqat `127.0.0.1:8020` (Cloudflare Tunnel orqali) |
 
 Hech bir servis tashqariga port ochmaydi: bot Telegram'ga o'zi ulanadi (long polling), qolganlari faqat ichki
 `backend` tarmog'ida ishlaydi. Ovozli xabarlar faqat xotirada ishlanadi, diskka yozilmaydi; bazaga faqat natija
@@ -160,6 +161,22 @@ docker compose exec tajweed python scripts/stage0_check.py --reciter Husary_128k
 docker compose run --rm bot python -m scripts.stage2_check
 ```
 
+## Telegram Mini App
+
+`webapp` servisi (FastAPI + oddiy JS) bot bilan bir xil bazadan foydalanadi: musʼhaf (604 sahifa, tajvid ranglari,
+shrift oʻlchami), bugungi dars, oyat/sahifa/butun surani tinglash, brauzerda yozib tekshirish, progress grafiklari,
+ustoz paneli va sozlamalar. Har soʻrov Telegram `initData` imzosi bilan tekshiriladi (`webapp/auth.py`).
+
+Servis faqat serverning oʻzida (`127.0.0.1:8020`) tinglaydi; tashqariga **Cloudflare Tunnel** orqali chiqadi:
+
+1. Domenni Cloudflare'ga qoʻshing (Add a site) va registratorda NS yozuvlarini Cloudflare bergan ikkita serverga
+   almashtiring. Cloudflare mavjud DNS yozuvlarini (sayt, pochta MX/SPF) oʻzi koʻchiradi — tekshirib chiqing.
+2. Zero Trust → Networks → Tunnels → serverdagi tunnel → **Public Hostname** qoʻshing:
+   `hifz.<domen>` → `HTTP` → `localhost:8020`.
+3. `.env` ga `WEBAPP_URL=https://hifz.<domen>` yozing va `docker compose up -d bot webapp`.
+   Bot chat pastidagi menyu tugmasini («📱 Ilova») oʻzi qoʻyadi.
+4. Ixtiyoriy: @BotFather → `/newapp` bilan `t.me/<bot>/app` koʻrinishidagi havola.
+
 ## Botni yangilash
 
 ```bash
@@ -265,3 +282,5 @@ Barcha matnlar `bot/locales/uz.json` da, tajvid qoidalari esa `bot/texts/tajweed
 | aiogram, SQLAlchemy, Alembic, FastAPI, onnxruntime, APScheduler, httpx, pydantic | kutubxonalar | MIT / Apache-2.0 / BSD |
 
 Ushbu repodagi kod — [Apache License 2.0](LICENSE).
+
+Amiri Quran shrifti — SIL Open Font License 1.1 (`bot/assets/fonts/OFL.txt`). To'liq sura audiosi — mp3quran.net.

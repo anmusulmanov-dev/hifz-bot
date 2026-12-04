@@ -172,6 +172,10 @@ def onb_finish() -> InlineKeyboardMarkup:
 # ── Dars ──
 
 
+def more_new() -> InlineKeyboardMarkup:
+    return kb([[(t("today.more"), Lesson(action="more").pack())]])
+
+
 def today_start() -> InlineKeyboardMarkup:
     return kb([[(t("today.start"), Lesson(action="start").pack())]])
 

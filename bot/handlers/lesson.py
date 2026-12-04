@@ -36,7 +36,7 @@ async def cmd_today(message: Message, session: AsyncSession, user: User | None) 
     assert user is not None
     text, empty = await flow.plan_text(session, user)
     if empty:
-        await message.answer(t("today.nothing"))
+        await message.answer(t("today.nothing"), reply_markup=ikb.more_new())
         return
     await message.answer(text, reply_markup=ikb.today_start())
 
@@ -61,6 +61,19 @@ async def on_start(
         return
     await cb.answer()
     await cb.message.edit_reply_markup(reply_markup=None)  # type: ignore[union-attr]
+    await state.update_data(mode="today")
+    await flow.advance(bot, session, quran, state, cb.message.chat.id, user)
+
+
+@router.callback_query(Lesson.filter(F.action == "more"))
+async def on_more(
+    cb: CallbackQuery, bot: Bot, session: AsyncSession, user: User | None, quran: repo.QuranCache, state: FSMContext
+) -> None:
+    if user is None or cb.message is None:
+        return
+    await cb.answer()
+    await cb.message.edit_reply_markup(reply_markup=None)  # type: ignore[union-attr]
+    await flow.add_extra(state, user)
     await state.update_data(mode="today")
     await flow.advance(bot, session, quran, state, cb.message.chat.id, user)
 

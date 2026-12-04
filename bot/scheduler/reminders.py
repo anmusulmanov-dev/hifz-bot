@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+from pathlib import Path
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError, TelegramNotFound, TelegramRetryAfter
@@ -28,6 +29,7 @@ from bot.services.stats import active_in_last, activity_bar, top_errors, week_su
 from bot.texts.tajweed_uz import rule_name
 
 log = logging.getLogger(__name__)
+HEARTBEAT = Path("/tmp/hifz-heartbeat")
 CATCH_UP = dt.timedelta(hours=3)  # bundan ko'p kechiksa (masalan server uzoq o'chgan) eslatma yuborilmaydi
 
 
@@ -72,7 +74,10 @@ async def tick(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession], now: dt
             if morning_due(local, user.reminder_time, user.last_reminder_date):
                 summary, empty = await flow.plan_text(session, user)
                 user.last_reminder_date = today
-                if not empty and await _send(
+                tasks = await task_lines(session, user, today)
+                if tasks:
+                    summary += "\n\n" + tasks
+                if (not empty or tasks) and await _send(
                     bot, user, t("remind.morning", summary=summary), reply_markup=ikb.today_start()
                 ):
                     sent += 1
@@ -94,6 +99,44 @@ async def tick(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession], now: dt
                     await asyncio.sleep(delay)
             await session.commit()
     return sent
+
+
+async def task_lines(session: AsyncSession, user: User, today: dt.date) -> str:
+    """Bugun/ertaga muddati tugaydigan, hali to'liq bajarilmagan vazifalar."""
+    from html import escape
+
+    from bot.services.formatting import ayah_range
+
+    lines = []
+    for tk, g in await repo.tasks_due_soon(session, user.id, today):
+        done = await repo.task_done_ayahs(session, user.id, tk)
+        total = tk.ayah_to - tk.ayah_from + 1
+        if len(done) >= total:
+            continue
+        keys = await repo.ayah_keys(
+            session, [tk.ayah_from, tk.ayah_to] if tk.ayah_to != tk.ayah_from else [tk.ayah_from]
+        )
+        names = {s: n for s, n in (await _surah_names(session)).items()}
+        when = t("task.today") if tk.due_date <= today else t("task.tomorrow")
+        lines.append(
+            t(
+                "task.remind",
+                range=escape(ayah_range(names, keys)),
+                when=when,
+                done=len(done),
+                total=total,
+                group=escape(g.name),
+            )
+        )
+    return "\n".join(lines)
+
+
+async def _surah_names(session: AsyncSession) -> dict[int, str]:
+    from sqlalchemy import select
+
+    from bot.db.models import Surah
+
+    return {i: n for i, n in (await session.execute(select(Surah.id, Surah.name_uz))).all()}
 
 
 async def weekly_text(session: AsyncSession, user: User, today: dt.date, now: dt.datetime) -> str:
@@ -136,6 +179,7 @@ def setup(bot: Bot, sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIOSc
             await tick(bot, sessionmaker)
         except Exception:
             log.exception("reminder tick failed")
+        HEARTBEAT.write_text(str(dt.datetime.now(dt.UTC).timestamp()))  # docker healthcheck uchun
 
     sched.add_job(job, "cron", second=5, id="reminders", max_instances=1, coalesce=True, misfire_grace_time=50)
     return sched

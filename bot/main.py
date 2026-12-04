@@ -11,7 +11,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.redis import RedisStorage
-from aiogram.types import BotCommand, ErrorEvent
+from aiogram.types import BotCommand, ErrorEvent, MenuButtonWebApp, WebAppInfo
 
 from bot.config import get_settings
 from bot.db import repo
@@ -107,6 +107,13 @@ async def main() -> None:
         return True
 
     await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS])
+    if s.webapp_url:  # chat pastidagi menyu tugmasi Mini App'ni ochadi
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="📱 Ilova", web_app=WebAppInfo(url=s.webapp_url))
+        )
+    if s.admin_tg_id:  # bot qayta ishga tushganini admin bilsin (kutilmagan qulashlarni ko'rish uchun)
+        with contextlib.suppress(Exception):
+            await bot.send_message(s.admin_tg_id, "🟢 Bot ishga tushdi")
     sched = reminders.setup(bot, sessionmaker)
     sched.start()
     try:
