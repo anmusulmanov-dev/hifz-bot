@@ -49,6 +49,7 @@ class User(Base):
     current_ayah_id: Mapped[int | None] = mapped_column(ForeignKey("ayahs.id"))
     onboarded: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # admin bloklagan
     last_reminder_date: Mapped[dt.date | None] = mapped_column(Date)
     last_evening_date: Mapped[dt.date | None] = mapped_column(Date)
     last_weekly_date: Mapped[dt.date | None] = mapped_column(Date)

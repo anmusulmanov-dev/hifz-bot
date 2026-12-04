@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 import time
+from typing import ClassVar
 
 import httpx
 import pytest
@@ -202,3 +203,111 @@ async def test_groups_and_tasks(client):
     other = init_data(uid=77, name="Shogird")
     r = await client.post(f"/api/groups/{gid}/tasks", json={"spec": "78:1"}, headers={"X-Telegram-Init-Data": other})
     assert r.status_code == 403
+
+
+# ── Admin ──
+
+
+class _FakeBot:
+    sent: ClassVar[list] = []
+
+    def __init__(self, fail_for: set | None = None) -> None:
+        self.fail_for = fail_for or set()
+
+    async def send_message(self, chat_id, text, **kw):
+        if chat_id in self.fail_for:
+            raise RuntimeError("blocked")
+        _FakeBot.sent.append((chat_id, text))
+
+    @property
+    def session(self):
+        class S:
+            async def close(self_inner):
+                pass
+
+        return S()
+
+
+@pytest.fixture
+async def admin_client(client, monkeypatch):
+    from bot.config import get_settings
+    from webapp import app as appmod
+
+    monkeypatch.setenv("ADMIN_TG_ID", "42")
+    get_settings.cache_clear()
+    _FakeBot.sent = []
+    monkeypatch.setattr(appmod, "_bot", lambda: _FakeBot(fail_for={78}))
+    # boshqa foydalanuvchilar
+    for uid, name in [(77, "Shogird"), (78, "Blokchi")]:
+        r = await client.get("/api/me", headers={"X-Telegram-Init-Data": init_data(uid=uid, name=name)})
+        assert r.status_code == 200
+    me = (await client.get("/api/me")).json()
+    assert me["is_admin"] is True
+    yield client
+
+
+@api
+async def test_admin_forbidden_for_others(admin_client):
+    other = {"X-Telegram-Init-Data": init_data(uid=77, name="Shogird")}
+    assert (await admin_client.get("/api/admin/stats", headers=other)).status_code == 403
+    assert (await admin_client.get("/api/admin/users", headers=other)).status_code == 403
+
+
+@api
+async def test_admin_stats_and_users(admin_client):
+    s = (await admin_client.get("/api/admin/stats")).json()
+    assert s["users"] == 3 and len(s["series"]) == 30 and s["series"][-1]["new"] == 3
+    users = (await admin_client.get("/api/admin/users")).json()
+    assert users["total"] == 3
+    found = (await admin_client.get("/api/admin/users?q=shog")).json()
+    assert [u["name"] for u in found["items"]] == ["Shogird"]
+    by_tg = (await admin_client.get("/api/admin/users?q=78")).json()
+    assert [u["name"] for u in by_tg["items"]] == ["Blokchi"]
+    uid = found["items"][0]["id"]
+    d = (await admin_client.get(f"/api/admin/users/{uid}")).json()
+    assert d["tg_id"] == 77 and len(d["activity"]) == 28 and d["groups"] == []
+
+
+@api
+async def test_admin_block_reset_delete(admin_client):
+    items = (await admin_client.get("/api/admin/users")).json()["items"]
+    ids = {u["tg_id"]: u["id"] for u in items}
+    other = {"X-Telegram-Init-Data": init_data(uid=77, name="Shogird")}
+    # bloklash: ilova 403 qaytaradi
+    assert (await admin_client.post(f"/api/admin/users/{ids[77]}/block", json={"blocked": True})).json()["is_blocked"]
+    assert (await admin_client.get("/api/me", headers=other)).status_code == 403
+    assert (await admin_client.post(f"/api/admin/users/{ids[77]}/block", json={"blocked": False})).status_code == 200
+    assert (await admin_client.get("/api/me", headers=other)).status_code == 200
+    # o'zini bloklash/o'chirish mumkin emas
+    assert (await admin_client.post(f"/api/admin/users/{ids[42]}/block", json={"blocked": True})).status_code == 400
+    assert (await admin_client.delete(f"/api/admin/users/{ids[42]}")).status_code == 400
+    # progressni nolga tushirish
+    await admin_client.post("/api/settings", json={"onboarded": True}, headers=other)
+    await admin_client.post("/api/learned", json={"ayah_id": 5673}, headers=other)
+    assert (await admin_client.get(f"/api/admin/users/{ids[77]}")).json()["learned"] == 1
+    assert (await admin_client.post(f"/api/admin/users/{ids[77]}/reset", json={})).status_code == 200
+    assert (await admin_client.get(f"/api/admin/users/{ids[77]}")).json()["learned"] == 0
+    # o'chirish
+    assert (await admin_client.delete(f"/api/admin/users/{ids[77]}")).status_code == 200
+    assert (await admin_client.get(f"/api/admin/users/{ids[77]}")).status_code == 404
+
+
+@api
+async def test_admin_message_and_broadcast(admin_client):
+    import asyncio
+
+    from webapp import app as appmod
+
+    items = (await admin_client.get("/api/admin/users")).json()["items"]
+    ids = {u["tg_id"]: u["id"] for u in items}
+    assert (
+        await admin_client.post(f"/api/admin/users/{ids[77]}/message", json={"text": "Salom <b>"})
+    ).status_code == 200
+    assert _FakeBot.sent[-1] == (77, "📢 <b>Hifz</b>\n\nSalom &lt;b&gt;")
+    assert (await admin_client.post(f"/api/admin/users/{ids[78]}/message", json={"text": "x"})).status_code == 502
+    r = (await admin_client.post("/api/admin/broadcast", json={"text": "Hammaga"})).json()
+    assert r["total"] == 3 and r["running"] is True
+    await appmod.state["broadcast_task"]
+    st = (await admin_client.get("/api/admin/stats")).json()["broadcast"]
+    assert (st["sent"], st["failed"], st["running"]) == (2, 1, False)
+    await asyncio.sleep(0)

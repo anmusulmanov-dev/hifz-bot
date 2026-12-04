@@ -602,3 +602,14 @@ async def test_full_surah_audio_url_then_cache(env, monkeypatch):
     await press(bot, dp, "fr:surah:78")  # ikkinchi marta — keshdan, prepare chaqirilmaydi
     assert calls == [("Alafasy_128kbps", 78)]
     assert fake.sent()[-1].audio.startswith("F")
+
+
+async def test_blocked_user_is_ignored(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)
+    async with sm() as s:
+        (await repo.get_user(s, 42)).is_blocked = True
+        await s.commit()
+    before = len(fake.sent())
+    await send_text(bot, dp, "/bugun")
+    assert len(fake.sent()) == before

@@ -99,9 +99,12 @@ async def current_user(
     except auth.AuthError as e:
         raise HTTPException(401, "unauthorized") from e
     s = get_settings()
-    return await repo.get_or_create_user(
+    user = await repo.get_or_create_user(
         session, tg.id, tg.first_name, tg.username, {"timezone": s.default_timezone, "reciter": s.default_reciter}
     )
+    if user.is_blocked:
+        raise HTTPException(403, "blocked")
+    return user
 
 
 Session = Annotated[AsyncSession, Depends(db)]
@@ -157,6 +160,7 @@ def settings_json(u: User) -> dict[str, Any]:
         "repeat_count": u.repeat_count,
         "review_limit": u.review_limit,
         "is_admin": bool(get_settings().admin_tg_id and u.tg_id == get_settings().admin_tg_id),
+        "tg_id": u.tg_id,
     }
 
 
@@ -536,3 +540,206 @@ app.mount("/fonts", StaticFiles(directory=FONTS), name="fonts")
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+# ── Admin ──
+
+
+async def current_admin(user: Me) -> User:
+    aid = get_settings().admin_tg_id
+    if not aid or user.tg_id != aid:
+        raise HTTPException(403, "not admin")
+    return user
+
+
+Admin = Annotated[User, Depends(current_admin)]
+
+
+def _admin_row(r: repo.AdminUserRow, today: dt.date | None = None) -> dict[str, Any]:
+    u = r.user
+    return {
+        "id": u.id,
+        "tg_id": u.tg_id,
+        "name": u.first_name or "",
+        "username": u.username,
+        "created": u.created_at.date().isoformat() if u.created_at else None,
+        "last_active": r.last_active.isoformat() if r.last_active else None,
+        "learned": r.learned,
+        "recitations": r.recitations,
+        "onboarded": u.onboarded,
+        "is_active": u.is_active,  # botni bloklamagan
+        "is_blocked": u.is_blocked,  # admin bloklagan
+        "daily_new_ayahs": u.daily_new_ayahs,
+        "reciter": RECITERS.get(u.reciter, u.reciter),
+        "timezone": u.timezone,
+        "reminder_time": u.reminder_time.strftime("%H:%M"),
+    }
+
+
+@app.get("/api/admin/stats")
+async def admin_stats(session: Session, admin: Admin) -> dict[str, Any]:
+    day = repo.local_today(admin)
+    st = await repo.admin_stats(session, day)
+    return {
+        "users": st.users,
+        "onboarded": st.onboarded,
+        "active": st.active,
+        "blocked": await repo.blocked_count(session),
+        "today_active": st.today_active,
+        "recitations_today": st.recitations_today,
+        "recitations_total": st.recitations_total,
+        "groups": st.groups,
+        "series": await repo.admin_series(session, day),
+        "services": {"tajweed": await _tajweed_ok(), "database": True},
+        "broadcast": state.get("broadcast"),
+    }
+
+
+async def _tajweed_ok() -> bool:
+    import asyncio
+
+    try:
+        return await asyncio.wait_for(tc.health(), timeout=2)
+    except TimeoutError:
+        return False
+
+
+@app.get("/api/admin/users")
+async def admin_users(
+    session: Session, admin: Admin, q: str = "", sort: str = "recent", offset: int = 0, limit: int = 50
+) -> dict[str, Any]:
+    rows, total = await repo.admin_users(session, q, sort, max(0, offset), min(max(1, limit), 100))
+    return {"total": total, "items": [_admin_row(r) for r in rows]}
+
+
+@app.get("/api/admin/users/{uid}")
+async def admin_user_detail(uid: int, session: Session, admin: Admin) -> dict[str, Any]:
+    r = await repo.admin_user(session, uid)
+    if r is None:
+        raise HTTPException(404, "no user")
+    day = repo.local_today(r.user)
+    days = await repo.active_days(session, uid)
+    groups = [{"name": g.name, "role": role} for g, role in await repo.user_groups(session, uid)]
+    since = dt.datetime.now(dt.UTC) - dt.timedelta(days=30)
+    return {
+        **_admin_row(r),
+        "streak": streaks(days, day)[0],
+        "activity": views.activity_series(days, day, 28),
+        "groups": groups,
+        "errors": [
+            {"name": RULE_NAMES.get(k, k), "count": n}
+            for k, n in top_errors(await repo.rule_errors_since(session, uid, since), 3)
+        ],  # fmt: skip
+    }
+
+
+def _guard_self(admin: User, uid: int) -> None:
+    if admin.id == uid:
+        raise HTTPException(400, "self")
+
+
+class BlockIn(BaseModel):
+    blocked: bool
+
+
+@app.post("/api/admin/users/{uid}/block")
+async def admin_block(uid: int, body: BlockIn, session: Session, admin: Admin) -> dict[str, Any]:
+    _guard_self(admin, uid)
+    u = await session.get(User, uid)
+    if u is None:
+        raise HTTPException(404, "no user")
+    u.is_blocked = body.blocked
+    log.info("admin %s %s user %s", admin.tg_id, "blocked" if body.blocked else "unblocked", uid)
+    return {"is_blocked": u.is_blocked}
+
+
+@app.post("/api/admin/users/{uid}/reset")
+async def admin_reset(uid: int, session: Session, admin: Admin) -> dict[str, Any]:
+    u = await session.get(User, uid)
+    if u is None:
+        raise HTTPException(404, "no user")
+    await repo.reset_progress(session, u)
+    u.current_ayah_id = quran().sequence(u.direction, u.start_surah)[0]
+    log.info("admin %s reset progress of user %s", admin.tg_id, uid)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/users/{uid}")
+async def admin_delete(uid: int, session: Session, admin: Admin) -> dict[str, Any]:
+    _guard_self(admin, uid)
+    u = await session.get(User, uid)
+    if u is None:
+        raise HTTPException(404, "no user")
+    await repo.delete_user(session, u)
+    log.info("admin %s deleted user %s", admin.tg_id, uid)
+    return {"ok": True}
+
+
+class MessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=3500)
+
+
+def _bot() -> Any:
+    from aiogram import Bot
+    from aiogram.client.default import DefaultBotProperties
+    from aiogram.enums import ParseMode
+
+    return Bot(get_settings().bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+
+
+def _admin_text(text: str) -> str:
+    from html import escape
+
+    return f"📢 <b>Hifz</b>\n\n{escape(text)}"
+
+
+@app.post("/api/admin/users/{uid}/message")
+async def admin_message(uid: int, body: MessageIn, session: Session, admin: Admin) -> dict[str, Any]:
+    u = await session.get(User, uid)
+    if u is None:
+        raise HTTPException(404, "no user")
+    bot = _bot()
+    try:
+        await bot.send_message(u.tg_id, _admin_text(body.text))
+    except Exception as e:
+        raise HTTPException(502, "send_failed") from e
+    finally:
+        await bot.session.close()
+    log.info("admin %s messaged user %s", admin.tg_id, uid)
+    return {"ok": True}
+
+
+@app.post("/api/admin/broadcast")
+async def admin_broadcast(body: MessageIn, session: Session, admin: Admin) -> dict[str, Any]:
+    import asyncio
+
+    cur = state.get("broadcast")
+    if cur and cur.get("running"):
+        raise HTTPException(409, "running")
+    targets = await repo.broadcast_targets(session)
+    state["broadcast"] = {"running": True, "total": len(targets), "sent": 0, "failed": 0}
+    log.info("admin %s broadcast to %d users", admin.tg_id, len(targets))
+
+    async def run() -> None:
+        from aiogram.exceptions import TelegramRetryAfter
+
+        bot = _bot()
+        st = state["broadcast"]
+        delay = 1 / max(1.0, get_settings().broadcast_rate)
+        try:
+            for tg_id in targets:
+                try:
+                    await bot.send_message(tg_id, _admin_text(body.text))
+                    st["sent"] += 1
+                except TelegramRetryAfter as e:
+                    await asyncio.sleep(e.retry_after)
+                    st["failed"] += 1
+                except Exception:
+                    st["failed"] += 1
+                await asyncio.sleep(delay)
+        finally:
+            st["running"] = False
+            await bot.session.close()
+
+    state["broadcast_task"] = asyncio.create_task(run())
+    return state["broadcast"]

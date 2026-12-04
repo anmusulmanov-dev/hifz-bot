@@ -25,7 +25,10 @@ class DbMiddleware(BaseMiddleware):
         async with self.sessionmaker() as session:
             data["session"] = session
             tg_user = data.get("event_from_user")
-            data["user"] = await repo.get_user(session, tg_user.id) if tg_user else None
+            user = await repo.get_user(session, tg_user.id) if tg_user else None
+            if user is not None and user.is_blocked:
+                return None  # admin bloklagan foydalanuvchi: bot javob bermaydi
+            data["user"] = user
             result = await handler(event, data)
             await session.commit()
             return result

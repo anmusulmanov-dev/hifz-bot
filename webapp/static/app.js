@@ -25,11 +25,14 @@ function applyPrefs() {
 }
 
 // ── API ──
+let routeSeq = 0; // sahifa almashganda eski sahifaning kechikkan javobi yangisini bosib ketmasin
 async function api(path, opts = {}) {
+  const seq = routeSeq;
   const headers = Object.assign({ "X-Telegram-Init-Data": tg ? tg.initData : "" }, opts.headers || {});
   let body = opts.body;
   if (body && !(body instanceof FormData)) { headers["Content-Type"] = "application/json"; body = JSON.stringify(body); }
   const r = await fetch(path, { method: opts.method || (body ? "POST" : "GET"), headers, body });
+  if (seq !== routeSeq && !opts.method && !body) { const e = new Error("stale"); e.stale = true; throw e; }
   if (!r.ok) {
     let detail = r.status;
     try { detail = (await r.json()).detail; } catch (_) { /* */ }
@@ -455,11 +458,15 @@ async function onboarding() {
 // ── Marshrutlash ──
 const PAGES = { today: pageToday, mushaf: pageMushaf, progress: pageProgress, groups: pageGroups, settings: pageSettings };
 async function route() {
+  routeSeq += 1;
   sheet(null);
+  stopAudio();
+  view.innerHTML = `<div class="center muted">Yuklanmoqda…</div>`;
   const [, name = "today", arg] = location.hash.split("/");
   document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === name));
   try { await (PAGES[name] || pageToday)(arg); window.scrollTo(0, 0); }
   catch (e) {
+    if (e.stale) return;
     view.innerHTML = `<div class="card center">${e.status === 401 ? "Ilovani Telegram ichidan, bot orqali oching." : "Xatolik yuz berdi. Qayta urinib koʻring."}</div>`;
   }
 }
@@ -474,8 +481,126 @@ async function main() {
   if (!tg || !tg.initData) { view.innerHTML = `<div class="card center">Bu ilova Telegram ichida ishlaydi: botdagi «📱 Ilova» tugmasini bosing.</div>`; return; }
   try { ME = await api("/api/me"); } catch (e) { view.innerHTML = `<div class="card center">Kirib boʻlmadi (${esc(e.detail)}).</div>`; return; }
   window.addEventListener("hashchange", route);
+  if (ME.is_admin && !document.querySelector('[data-tab="admin"]')) {
+    $("#tabs").insertAdjacentHTML("beforeend", `<a href="#/admin" data-tab="admin"><span>🛠</span>Admin</a>`);
+  }
   if (!ME.onboarded) { await onboarding(); return; }
   $("#tabs").hidden = false;
   route();
 }
+
+// ── Admin ──
+function confirmBox(msg) {
+  return new Promise((res) => {
+    if (tg && tg.showConfirm) { try { tg.showConfirm(msg, (ok) => res(!!ok)); return; } catch (_) { /* eski versiya */ } }
+    res(window.confirm(msg));
+  });
+}
+const fmtDate = (s) => (s ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(2, 4)}` : "—");
+
+function barChart(series, key, color) {
+  const max = Math.max(1, ...series.map((d) => d[key]));
+  const w = 300, h = 70, bw = w / series.length;
+  const bars = series.map((d, i) => {
+    const bh = Math.round((d[key] / max) * (h - 12));
+    return `<rect x="${(i * bw + 1).toFixed(1)}" y="${h - bh}" width="${(bw - 2).toFixed(1)}" height="${bh}" rx="2" fill="${color}"><title>${fmtDate(d.date)}: ${d[key]}</title></rect>`;
+  }).join("");
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img">${bars}<text x="0" y="10" font-size="10" fill="currentColor" opacity=".6">max ${max}</text></svg>`;
+}
+
+let adminQ = { q: "", sort: "recent", offset: 0, items: [], total: 0 };
+async function pageAdmin() {
+  if (!ME || !ME.is_admin) { view.innerHTML = `<div class="card center">Bu boʻlim faqat administrator uchun.</div>`; return; }
+  const s = await api("/api/admin/stats");
+  const ser = s.series;
+  const sum = (k) => ser.reduce((a, d) => a + d[k], 0);
+  const bc = s.broadcast;
+  view.innerHTML = `<h1>🛠 Admin</h1>
+    <div class="stats">
+      <div class="stat"><b>${s.users}</b><span class="small muted">foydalanuvchi</span></div>
+      <div class="stat"><b>${s.today_active}</b><span class="small muted">bugun faol</span></div>
+      <div class="stat"><b>${s.recitations_today}</b><span class="small muted">bugun tekshiruv</span></div></div>
+    <div class="small muted" style="margin-top:6px">Sozlagan: ${s.onboarded} · eslatma oladi: ${s.active} · admin bloklagan: ${s.blocked} · guruhlar: ${s.groups} · jami tekshiruv: ${s.recitations_total}</div>
+    <div class="card small">Servislar: tajvid ${s.services.tajweed ? "✅" : "❌ javob bermayapti"} · baza ✅</div>
+    <h2>30 kun</h2>
+    <div class="card"><div class="small">Faol foydalanuvchilar (jami ${sum("active")} kun·kishi)</div>${barChart(ser, "active", "var(--btn)")}
+      <div class="small">Yangi foydalanuvchilar: ${sum("new")}</div>${barChart(ser, "new", "var(--ok)")}
+      <div class="small">Ovozli tekshiruvlar: ${sum("recitations")}</div>${barChart(ser, "recitations", "var(--warn)")}</div>
+    <h2>Hammaga xabar</h2>
+    <div class="card"><textarea data-bc rows="3" placeholder="Matn (oddiy matn, HTML emas)" style="width:100%;font:inherit;padding:9px;border-radius:10px;border:1px solid var(--bg2);background:var(--bg);color:var(--text)"></textarea>
+      <button class="btn wide" data-bcsend>📢 Yuborish</button>
+      <div class="small muted" data-bcst>${bc ? `Oxirgi: ${bc.sent}/${bc.total} yuborildi, ${bc.failed} xato${bc.running ? " — davom etmoqda…" : ""}` : ""}</div></div>
+    <h2>Foydalanuvchilar</h2>
+    <input placeholder="Ism, @username yoki Telegram ID" data-uq value="${esc(adminQ.q)}">
+    <div style="margin:6px 0">${[["recent", "Oxirgi faol"], ["new", "Yangi"], ["learned", "Koʻp yodlagan"]].map(([k, l]) => `<span class="chip${adminQ.sort === k ? " on" : ""}" data-sort="${k}">${l}</span>`).join("")}</div>
+    <div class="small muted" data-utotal></div><div class="list" data-ul></div>
+    <button class="btn ghost wide" data-more hidden>Koʻproq</button>`;
+  $("[data-bcsend]").onclick = async () => {
+    const text = $("[data-bc]").value.trim();
+    if (!text) { toast("Matn yozing"); return; }
+    if (!(await confirmBox(`Xabar ${s.active - s.blocked > 0 ? "barcha faol" : ""} foydalanuvchilarga yuborilsinmi?`))) return;
+    try { const r = await api("/api/admin/broadcast", { body: { text } }); toast(`📢 ${r.total} kishiga yuborilmoqda`); $("[data-bc]").value = ""; setTimeout(route, 4000); }
+    catch (e) { toast(e.detail === "running" ? "Oldingi yuborish hali tugamadi" : "Xatolik"); }
+  };
+  let timer;
+  $("[data-uq]").oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => { adminQ.q = e.target.value.trim(); loadUsers(true); }, 350); };
+  view.querySelectorAll("[data-sort]").forEach((c) => (c.onclick = () => {
+    adminQ.sort = c.dataset.sort; view.querySelectorAll("[data-sort]").forEach((x) => x.classList.toggle("on", x === c)); loadUsers(true);
+  }));
+  $("[data-more]").onclick = () => loadUsers(false);
+  await loadUsers(true);
+}
+
+async function loadUsers(reset) {
+  if (reset) { adminQ.offset = 0; adminQ.items = []; }
+  const r = await api(`/api/admin/users?q=${encodeURIComponent(adminQ.q)}&sort=${adminQ.sort}&offset=${adminQ.offset}&limit=30`);
+  adminQ.items = adminQ.items.concat(r.items); adminQ.total = r.total; adminQ.offset += r.items.length;
+  $("[data-utotal]").textContent = `${adminQ.total} ta`;
+  $("[data-ul]").innerHTML = adminQ.items.map((u) => `<a href="javascript:void 0" data-uid="${u.id}">
+      <span>${u.is_blocked ? "🚫 " : ""}${!u.is_active ? "🔕 " : ""}<b>${esc(u.name || "—")}</b>${u.username ? ` <span class="muted small">@${esc(u.username)}</span>` : ""}</span>
+      <span class="muted small">${u.learned} oyat · ${fmtDate(u.last_active)}</span></a>`).join("") || `<div class="muted small">Topilmadi</div>`;
+  $("[data-more]").hidden = adminQ.items.length >= adminQ.total;
+  view.querySelectorAll("[data-uid]").forEach((a) => (a.onclick = () => userSheet(+a.dataset.uid)));
+}
+
+async function userSheet(uid) {
+  const u = await api(`/api/admin/users/${uid}`);
+  const me = ME && u.tg_id === ME.tg_id;
+  const s = sheet(`<h2>${esc(u.name || "—")} ${u.username ? `<span class="muted small">@${esc(u.username)}</span>` : ""}</h2>
+    <div class="small muted">ID ${u.id} · Telegram ${u.tg_id} · roʻyxatdan ${fmtDate(u.created)}</div>
+    <div class="stats" style="margin-top:8px"><div class="stat"><b>${u.learned}</b><span class="small muted">oyat</span></div>
+      <div class="stat"><b>🔥 ${u.streak}</b><span class="small muted">streak</span></div>
+      <div class="stat"><b>${u.recitations}</b><span class="small muted">tekshiruv</span></div></div>
+    <div class="week" style="margin:8px 0">${u.activity.map((v) => `<i class="${v ? "on" : ""}"></i>`).join("")}</div>
+    <div class="small">Oxirgi faollik: ${fmtDate(u.last_active)} · kuniga ${u.daily_new_ayahs} oyat · ${esc(u.reciter)} · eslatma ${u.reminder_time} (${esc(u.timezone)})</div>
+    <div class="small">Holat: ${u.onboarded ? "sozlangan" : "sozlanmagan"}${u.is_active ? "" : " · botni bloklagan"}${u.is_blocked ? " · <b>admin bloklagan</b>" : ""}</div>
+    ${u.groups.length ? `<div class="small">Guruhlar: ${u.groups.map((g) => `«${esc(g.name)}» (${g.role === "teacher" ? "ustoz" : "shogird"})`).join(", ")}</div>` : ""}
+    ${u.errors.length ? `<div class="small">Tajvid: ${u.errors.map((e) => `${esc(e.name)} (${e.count})`).join(", ")}</div>` : ""}
+    <textarea data-msg rows="2" placeholder="Shaxsiy xabar" style="width:100%;margin-top:10px;font:inherit;padding:9px;border-radius:10px;border:1px solid var(--bg2);background:var(--bg);color:var(--text)"></textarea>
+    <div class="row"><button class="btn" data-send>✉️ Yuborish</button>
+      ${me ? "" : `<button class="btn ${u.is_blocked ? "ok" : "warn"}" data-block>${u.is_blocked ? "✅ Blokdan chiqarish" : "🚫 Bloklash"}</button>`}
+      <button class="btn ghost" data-reset>♻️ Progressni nolga</button>
+      ${me ? "" : `<button class="btn err" data-del>🗑 Oʻchirish</button>`}</div>`);
+  $("[data-send]", s).onclick = async () => {
+    const text = $("[data-msg]", s).value.trim(); if (!text) { toast("Matn yozing"); return; }
+    try { await api(`/api/admin/users/${uid}/message`, { body: { text } }); toast("✉️ Yuborildi"); $("[data-msg]", s).value = ""; }
+    catch (_) { toast("Yuborib boʻlmadi (botni bloklagan boʻlishi mumkin)"); }
+  };
+  const b = $("[data-block]", s);
+  if (b) b.onclick = async () => {
+    if (!(await confirmBox(u.is_blocked ? "Blokdan chiqarilsinmi?" : "Foydalanuvchi bloklansinmi? Bot va ilova unga javob bermaydi."))) return;
+    await api(`/api/admin/users/${uid}/block`, { body: { blocked: !u.is_blocked } }); toast("Saqlandi"); userSheet(uid); loadUsers(true);
+  };
+  $("[data-reset]", s).onclick = async () => {
+    if (!(await confirmBox("Bu foydalanuvchining barcha progressi (yodlanganlar, takrorlar, statistika) oʻchirilsinmi? Qaytarib boʻlmaydi."))) return;
+    await api(`/api/admin/users/${uid}/reset`, { body: {} }); toast("♻️ Progress nolga tushirildi"); userSheet(uid); loadUsers(true);
+  };
+  const d = $("[data-del]", s);
+  if (d) d.onclick = async () => {
+    if (!(await confirmBox("Foydalanuvchi va uning barcha maʼlumotlari butunlay oʻchirilsinmi? Qaytarib boʻlmaydi."))) return;
+    await api(`/api/admin/users/${uid}`, { method: "DELETE" }); toast("🗑 Oʻchirildi"); sheet(null); loadUsers(true);
+  };
+}
+PAGES.admin = pageAdmin;
+
 main();

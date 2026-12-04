@@ -299,7 +299,7 @@ async def save_file_id(session: AsyncSession, reciter: str, ayah_id: int, repeat
 
 
 async def reminder_candidates(session: AsyncSession) -> list[User]:
-    q = select(User).where(User.is_active.is_(True), User.onboarded.is_(True))
+    q = select(User).where(User.is_active.is_(True), User.onboarded.is_(True), User.is_blocked.is_(False))
     return list((await session.scalars(q)).all())
 
 
@@ -593,3 +593,104 @@ async def tasks_due_soon(session: AsyncSession, user_id: int, today: dt.date) ->
     return [
         (tk, g) for tk, g in await active_tasks(session, user_id, today) if tk.due_date <= today + dt.timedelta(days=1)
     ]
+
+
+# ── Admin: foydalanuvchilarni boshqarish ──
+
+
+@dataclass(frozen=True)
+class AdminUserRow:
+    user: User
+    learned: int
+    recitations: int
+    last_active: dt.date | None
+
+
+def _admin_user_query():  # type: ignore[no-untyped-def]
+    learned = select(func.count()).where(UserAyah.user_id == User.id).correlate(User).scalar_subquery().label("learned")
+    recs = (
+        select(func.count()).where(RecitationAttempt.user_id == User.id).correlate(User).scalar_subquery().label("recs")
+    )
+    last = select(func.max(DailyLog.date)).where(DailyLog.user_id == User.id).correlate(User).scalar_subquery()
+    return select(User, learned, recs, last.label("last_active"))
+
+
+async def admin_users(
+    session: AsyncSession, q: str = "", sort: str = "recent", offset: int = 0, limit: int = 50
+) -> tuple[list[AdminUserRow], int]:
+    base = _admin_user_query()
+    cond = []
+    q = q.strip().lstrip("@")
+    if q:
+        like = f"%{q.lower()}%"
+        c = func.lower(func.coalesce(User.first_name, "")).like(like) | func.lower(
+            func.coalesce(User.username, "")
+        ).like(like)
+        if q.isdigit():
+            c = c | (User.tg_id == int(q)) | (User.id == int(q))
+        cond.append(c)
+    if cond:
+        base = base.where(*cond)
+    order = {
+        "new": [User.created_at.desc()],
+        "learned": [base.selected_columns.learned.desc(), User.id],
+        "recent": [base.selected_columns.last_active.desc().nulls_last(), User.id.desc()],
+    }.get(sort, [User.id.desc()])
+    total_q = select(func.count()).select_from(User)
+    if cond:
+        total_q = total_q.where(*cond)
+    total = int(await session.scalar(total_q) or 0)
+    rows = (await session.execute(base.order_by(*order).offset(offset).limit(limit))).all()
+    return [AdminUserRow(r[0], int(r[1] or 0), int(r[2] or 0), r[3]) for r in rows], total
+
+
+async def admin_user(session: AsyncSession, user_id: int) -> AdminUserRow | None:
+    r = (await session.execute(_admin_user_query().where(User.id == user_id))).first()
+    return AdminUserRow(r[0], int(r[1] or 0), int(r[2] or 0), r[3]) if r else None
+
+
+async def admin_series(session: AsyncSession, today: dt.date, days: int = 30) -> list[dict]:
+    """Kunlik faol foydalanuvchilar, yangi foydalanuvchilar va ovozli tekshiruvlar (oxirgi `days` kun)."""
+    start = today - dt.timedelta(days=days - 1)
+    dau = dict(
+        (
+            await session.execute(
+                select(DailyLog.date, func.count(func.distinct(DailyLog.user_id)))
+                .where(DailyLog.date >= start)
+                .group_by(DailyLog.date)
+            )
+        ).all()
+    )
+    recs = dict(
+        (
+            await session.execute(
+                select(DailyLog.date, func.sum(DailyLog.recite_count))
+                .where(DailyLog.date >= start)
+                .group_by(DailyLog.date)
+            )
+        ).all()
+    )
+    new = dict(
+        (
+            await session.execute(
+                select(func.date(User.created_at), func.count())
+                .where(func.date(User.created_at) >= start)
+                .group_by(func.date(User.created_at))
+            )
+        ).all()
+    )
+    out = []
+    for k in range(days):
+        d = start + dt.timedelta(days=k)
+        out.append({"date": d.isoformat(), "active": int(dau.get(d, 0)), "new": int(new.get(d, 0)),
+                    "recitations": int(recs.get(d, 0) or 0)})  # fmt: skip
+    return out
+
+
+async def blocked_count(session: AsyncSession) -> int:
+    return int(await session.scalar(select(func.count()).select_from(User).where(User.is_blocked.is_(True))) or 0)
+
+
+async def broadcast_targets(session: AsyncSession) -> list[int]:
+    q = select(User.tg_id).where(User.is_active.is_(True), User.is_blocked.is_(False))
+    return list((await session.scalars(q)).all())
