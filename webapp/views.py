@@ -6,7 +6,7 @@ import datetime as dt
 from collections.abc import Iterable, Sequence
 from html import escape
 
-from bot.services.render import COLORS, parse_tajweed, split_words
+from bot.services.render import COLORS, add_tafxim, parse_tajweed, split_words
 
 ALLOWED = frozenset(COLORS)  # faqat ma'lum tajvid klasslari CSS klassiga aylanadi
 
@@ -17,7 +17,7 @@ def tajweed_html(markup: str) -> str:
     Matn har doim escape qilinadi; manbadagi teglar HTML'ga to'g'ridan-to'g'ri o'tmaydi.
     """
     words_html = []
-    for word in split_words(parse_tajweed(markup)):
+    for word in split_words(add_tafxim(parse_tajweed(markup))):
         parts: list[str] = []
         cur_cls: str | None = None
         buf = ""

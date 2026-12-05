@@ -51,12 +51,12 @@ def test_render_png_size_and_colours():
     assert img.width == 1080 and 150 < img.height < 400
     colours = {c for _, c in img.getcolors(10**6)}
     assert r.BACKGROUND in colours
-    assert any(abs(c[2] - 193) < 30 and c[0] < 80 for c in colours)  # madd ko'k rangi bor
+    assert any(abs(c[0] - 240) < 30 and c[1] < 80 and c[2] < 80 for c in colours)  # vojib madd (qizil) bor
 
 
 def test_render_uncoloured_has_no_blue():
     (png,) = r.render(AYATUL_KURSI_START, None, colored=False)
-    assert not any(c[2] > 150 and c[0] < 80 and c[1] < 120 for _, c in _img(png).getcolors(10**6))
+    assert not any(c[0] > 200 and c[1] < 80 and c[2] < 80 for _, c in _img(png).getcolors(10**6))
 
 
 def test_long_text_is_split_into_pages():
@@ -75,3 +75,34 @@ def test_nested_tags_take_innermost_class():
     assert "<" not in text and "tajweed" not in text
     assert ("و", "madda_normal") in chars and ("ا", "slnt") in chars
     assert chars[-1] == ("ا", None)
+
+
+def test_tafxim_heavy_letters_and_ra():
+    # ٱلصِّرَٰطَ: ص — doim yo'g'on; رَ (fatha) — yo'g'on; ط — yo'g'on
+    chars = r.add_tafxim(r.parse_tajweed("ٱل<tajweed class=laam_shamsiyah>ص</tajweed>ِّرَٰطَ"))
+    cls = {c: k for c, k in chars if c in "صرط"}
+    assert cls["ر"] == "tafxim" and cls["ط"] == "tafxim"
+    assert cls["ص"] == "laam_shamsiyah"  # mavjud belgi o'zgarmaydi
+    # رِ (kasra) — ingichka
+    assert ("ر", None) in r.add_tafxim(r.parse_tajweed("رِجَالٌ"))
+    # sukunli ر oldidan fatha bo'lsa — yo'g'on (مَرْيَم), kasra bo'lsa — ingichka (فِرْعَوْن)
+    assert ("ر", "tafxim") in r.add_tafxim(r.parse_tajweed("مَرْيَمَ"))
+    assert ("ر", None) in r.add_tafxim(r.parse_tajweed("فِرْعَوْنَ"))
+    # qalqala bilan belgilangan ق o'z rangida
+    assert ("ق", "qalaqah") in r.add_tafxim(r.parse_tajweed("ٱلْفَلَ<tajweed class=qalaqah>ق</tajweed>ِ"))
+
+
+def test_palette_groups():
+    assert r.COLORS["madda_necessary"] == r.LOZIM and r.COLORS["madda_obligatory"] == r.VOJIB
+    assert r.COLORS["madda_permissible"] == r.JOIZ and r.COLORS["madda_normal"] == r.TABIIY
+    assert r.COLORS["ikhafa"] == r.COLORS["ghunnah"] == r.COLORS["iqlab"] == r.GUNNA
+    assert r.COLORS["idgham_ghunnah"] == r.COLORS["slnt"] == r.GREY
+    assert r.COLORS["tafxim"] == r.TAFXIM and r.COLORS["qalaqah"] == r.QALQALA
+    assert len(r.LEGEND) == 8
+
+
+def test_tafxim_allah_lam():
+    heavy = [c for c, k in r.add_tafxim(r.parse_tajweed("هُوَ ٱللَّهُ")) if k == "tafxim"]
+    assert "ل" in heavy  # fathadan keyin — yo'g'on
+    assert ("ل", "tafxim") not in r.add_tafxim(r.parse_tajweed("بِسْمِ ٱللَّهِ"))  # kasradan keyin — ingichka
+    assert "ل" in [c for c, k in r.add_tafxim(r.parse_tajweed("ٱللَّهُ لَآ")) if k == "tafxim"]  # gap boshi

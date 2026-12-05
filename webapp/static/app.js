@@ -10,11 +10,12 @@ const arNum = (n) => String(n).replace(/\d/g, (d) => AR_DIGITS[d]);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const BISMILLAH = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ";
 const RULE_LEGEND = [
-  ["tj-madda_normal", "Madd (tabiiy, 2)"], ["tj-madda_obligatory", "Madd (muttasil, 4–5)"],
-  ["tj-madda_necessary", "Madd (lozim, 6)"], ["tj-ghunnah", "Gʻunna"], ["tj-ikhafa", "Ixfo"],
-  ["tj-idgham_ghunnah", "Idgʻom (gʻunnali)"], ["tj-iqlab", "Iqlob"], ["tj-qalaqah", "Qalqala"],
-  ["tj-ham_wasl", "Oʻqilmaydi"],
+  ["--tj-lozim", "6 harakat choʻzish lozim"], ["--tj-joiz", "2, 4, 6 harakat choʻzish joiz"],
+  ["--tj-vojib", "4–5 harakat choʻzish vojib"], ["--tj-tabiiy", "2 harakat choʻziladi"],
+  ["--tj-gunna", "Ixfo va gʻunna oʻrinlari (2 harakat)"], ["--tj-grey", "Idgʻom oʻrinlari va oʻqilmaydigan harflar"],
+  ["--tj-tafxim", "Tafxim — yoʻgʻon oʻqiladigan harflar"], ["--tj-qalqala", "Qalqala — tebratib oʻqiladigan harflar"],
 ];
+const legendHTML = () => `<div class="legend">${RULE_LEGEND.map(([v, n]) => `<span><i style="background:var(${v})"></i>${n}</span>`).join("")}</div>`;
 
 let ME = null;
 const prefs = Object.assign({ size: 30, colors: true }, JSON.parse(localStorage.getItem("hifz.prefs") || "{}"));
@@ -313,6 +314,7 @@ async function pageMushaf(arg) {
       <button class="btn ghost" data-nav="1">◀</button>
       <span class="chip" data-surahs>${mushafPage}-sahifa · ${d.juz}-pora ▾</span>
       <button class="btn ghost" data-nav="-1">▶</button></div>
+    ${prefs.colors ? `<details class="small" style="margin:4px 0"><summary>Tajvid ranglari</summary>${legendHTML()}</details>` : ""}
     <div id="page">${html}</div>
     <div class="row" style="margin-top:12px"><button class="btn" data-playpage>▶ Sahifani eshitish</button><button class="btn ghost" data-stop>⏹</button></div>`;
   view.querySelectorAll("[data-nav]").forEach((b) => (b.onclick = () => go(mushafPage + +b.dataset.nav)));
@@ -480,7 +482,7 @@ async function pageSettings() {
       <label class="f"><span>Arabcha matn oʻlchami: <b data-sz>${prefs.size}</b>px</span><input type="range" min="20" max="56" value="${prefs.size}" data-size></label>
       <label class="row"><input type="checkbox" style="width:auto" data-colors ${prefs.colors ? "checked" : ""}> Tajvid ranglari</label>
       <div class="ar" style="text-align:center">${(await api("/api/ayah/6222")).html}</div>
-      <div class="small">${RULE_LEGEND.map(([c, n]) => `<span class="${c}">●</span> ${n}`).join(" · ")}</div></div>
+      ${legendHTML()}</div>
     <div class="card"><b>Dars</b>
       <label class="f"><span>Kunlik yangi oyatlar</span><input type="number" min="1" max="50" value="${m.daily_new_ayahs}" data-k="daily_new_ayahs"></label>
       <label class="f"><span>Qori</span><select data-k="reciter">${m.reciters.map((r) => opt(r.id, r.name, m.reciter)).join("")}</select></label>

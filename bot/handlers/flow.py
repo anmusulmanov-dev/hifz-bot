@@ -155,13 +155,13 @@ async def send_ayah(
             await bot.send_message(chat_id, text, reply_markup=reply_markup if k == len(texts) - 1 else None)
         return
     markup = view.text_tajweed or view.text_uthmani
-    photos = await _images(bot, session, chat_id, f"ayah:{ayah_id}:c", lambda: render.render(markup, view.ayah_number))
+    photos = await _images(bot, session, chat_id, f"ayah:{ayah_id}:c2", lambda: render.render(markup, view.ayah_number))
     head = formatting.header(view)
     caption = "\n\n".join([head, *formatting.extras(view)])
     if len(caption) <= CAPTION_LIMIT:
-        await _send_photos(bot, session, chat_id, f"ayah:{ayah_id}:c", photos, caption, reply_markup)
+        await _send_photos(bot, session, chat_id, f"ayah:{ayah_id}:c2", photos, caption, reply_markup)
         return
-    await _send_photos(bot, session, chat_id, f"ayah:{ayah_id}:c", photos, head, None)
+    await _send_photos(bot, session, chat_id, f"ayah:{ayah_id}:c2", photos, head, None)
     texts = formatting.pack(formatting.extras(view))
     for k, text in enumerate(texts):
         await bot.send_message(chat_id, text, reply_markup=reply_markup if k == len(texts) - 1 else None)

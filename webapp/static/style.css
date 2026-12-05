@@ -16,35 +16,25 @@
   --warn: #e0a106;
   --err: #d8343d;
   --ar-size: 30px;
-  /* tajvid ranglari (quran.com) */
-  --tj-silent: #a0a0a0;
-  --tj-madd2: #537fff;
-  --tj-madd246: #4050ff;
-  --tj-madd45: #2144c1;
-  --tj-madd6: #000ebc;
-  --tj-qalqala: #dd0008;
-  --tj-ikhfa: #9400a8;
-  --tj-ikhfa-sh: #d500b7;
-  --tj-iqlab: #0096dc;
-  --tj-idgham-g: #169777;
-  --tj-idgham: #169200;
-  --tj-idgham-sh: #58b800;
-  --tj-ghunna: #ff7e1e;
+  /* tajvid ranglari: o'zbek mus'haflaridagi sxema */
+  --tj-lozim: #b20000;   /* 6 harakat lozim */
+  --tj-vojib: #f01414;   /* 4–5 harakat vojib */
+  --tj-joiz: #ff7d00;    /* 2, 4, 6 harakat joiz */
+  --tj-tabiiy: #cc9600;  /* 2 harakat */
+  --tj-gunna: #109610;   /* ixfo, g'unna */
+  --tj-grey: #969696;    /* idg'om, o'qilmaydigan */
+  --tj-tafxim: #3c3ce1;  /* yo'g'on harflar */
+  --tj-qalqala: #19a0eb; /* qalqala */
 }
 html.dark {
-  --tj-silent: #8c8c8c;
-  --tj-madd2: #86a6ff;
-  --tj-madd246: #7f8bff;
-  --tj-madd45: #6c8cff;
-  --tj-madd6: #8f97ff;
-  --tj-qalqala: #ff5c63;
-  --tj-ikhfa: #d36cff;
-  --tj-ikhfa-sh: #ff6fe3;
-  --tj-iqlab: #47c0ff;
-  --tj-idgham-g: #3fd0a8;
-  --tj-idgham: #5fd34a;
-  --tj-idgham-sh: #9be04d;
-  --tj-ghunna: #ffa35c;
+  --tj-lozim: #ff5a5a;
+  --tj-vojib: #ff6b6b;
+  --tj-joiz: #ffa04d;
+  --tj-tabiiy: #e6c13a;
+  --tj-gunna: #4cd34c;
+  --tj-grey: #8c8c8c;
+  --tj-tafxim: #8f8fff;
+  --tj-qalqala: #5cc4ff;
 }
 
 * { box-sizing: border-box; }
@@ -94,20 +84,15 @@ label.f > span { display: block; font-size: 13px; color: var(--hint); margin-bot
 .ayah.playing { background: color-mix(in srgb, var(--btn) 16%, transparent); }
 .ayah.learned .end { color: var(--ok); }
 .end { color: #8a7448; font-size: .8em; padding: 0 .15em; white-space: nowrap; }
-.tj-ham_wasl, .tj-laam_shamsiyah, .tj-slnt { color: var(--tj-silent); }
-.tj-madda_normal { color: var(--tj-madd2); }
-.tj-madda_permissible { color: var(--tj-madd246); }
-.tj-madda_obligatory { color: var(--tj-madd45); }
-.tj-madda_necessary { color: var(--tj-madd6); }
+.tj-madda_necessary { color: var(--tj-lozim); }
+.tj-madda_obligatory { color: var(--tj-vojib); }
+.tj-madda_permissible { color: var(--tj-joiz); }
+.tj-madda_normal { color: var(--tj-tabiiy); }
+.tj-ikhafa, .tj-ikhafa_shafawi, .tj-ghunnah, .tj-iqlab { color: var(--tj-gunna); }
+.tj-idgham_ghunnah, .tj-idgham_wo_ghunnah, .tj-idgham_shafawi, .tj-idgham_mutajanisayn, .tj-idgham_mutaqaribayn,
+.tj-ham_wasl, .tj-laam_shamsiyah, .tj-slnt { color: var(--tj-grey); }
+.tj-tafxim { color: var(--tj-tafxim); }
 .tj-qalaqah { color: var(--tj-qalqala); }
-.tj-ikhafa { color: var(--tj-ikhfa); }
-.tj-ikhafa_shafawi { color: var(--tj-ikhfa-sh); }
-.tj-iqlab { color: var(--tj-iqlab); }
-.tj-idgham_ghunnah { color: var(--tj-idgham-g); }
-.tj-idgham_wo_ghunnah { color: var(--tj-idgham); }
-.tj-idgham_shafawi { color: var(--tj-idgham-sh); }
-.tj-idgham_mutajanisayn, .tj-idgham_mutaqaribayn { color: var(--tj-silent); }
-.tj-ghunnah { color: var(--tj-ghunna); }
 html.plain .ar [class^="tj-"] { color: inherit; }
 
 .surah-head { text-align: center; margin: 14px 0 6px; padding: 6px; border-radius: 10px; background: var(--bg2); }
@@ -182,3 +167,7 @@ nav#tabs a.on { color: var(--btn); }
 .badge.on { opacity: 1; background: color-mix(in srgb, var(--ok) 18%, var(--bg2)); }
 .badge span { font-size: 16px; }
 a.btn { display: inline-block; text-decoration: none; text-align: center; }
+
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 13px; }
+.legend span { display: flex; gap: 6px; align-items: flex-start; }
+.legend i { flex: 0 0 14px; height: 14px; border-radius: 50%; margin-top: 2px; }

@@ -17,40 +17,112 @@ from pathlib import Path
 
 FONT_PATH = Path(__file__).resolve().parents[1] / "assets" / "fonts" / "AmiriQuran-Regular.ttf"
 
-# quran.com / alquran.cloud tajvid ranglari (yorug' fonda o'qiladigan qilib biroz to'qlashtirilgan)
+# Tajvid ranglari — o'zbek mus'haflaridagi sxema (cho'zish uzunligi qizildan sariqqacha):
+#   to'q qizil — 6 harakat lozim; qizil — 4/5 vojib; to'q sariq — 2/4/6 joiz; sariq — 2 (tabiiy);
+#   yashil — ixfo, g'unna (iqlob ham ixfo); kulrang — idg'om va o'qilmaydigan harflar;
+#   to'q ko'k — tafxim (yo'g'on harflar); och ko'k — qalqala.
+LOZIM = (178, 0, 0)
+VOJIB = (240, 20, 20)
+JOIZ = (255, 125, 0)
+TABIIY = (204, 150, 0)
+GUNNA = (16, 150, 16)
+GREY = (150, 150, 150)
+TAFXIM = (60, 60, 225)
+QALQALA = (25, 160, 235)
+
 COLORS: dict[str, tuple[int, int, int]] = {
-    "ham_wasl": (160, 160, 160),
-    "laam_shamsiyah": (160, 160, 160),
-    "slnt": (160, 160, 160),
-    "madda_normal": (83, 127, 255),
-    "madda_permissible": (64, 80, 255),
-    "madda_obligatory": (33, 68, 193),
-    "madda_necessary": (0, 14, 188),
-    "qalaqah": (221, 0, 8),
-    "ikhafa": (148, 0, 168),
-    "ikhafa_shafawi": (213, 0, 183),
-    "iqlab": (0, 150, 220),
-    "idgham_ghunnah": (22, 151, 119),
-    "idgham_wo_ghunnah": (22, 146, 0),
-    "idgham_shafawi": (88, 184, 0),
-    "idgham_mutajanisayn": (150, 150, 150),
-    "idgham_mutaqaribayn": (150, 150, 150),
-    "ghunnah": (255, 126, 30),
+    "madda_necessary": LOZIM,
+    "madda_obligatory": VOJIB,
+    "madda_permissible": JOIZ,
+    "madda_normal": TABIIY,
+    "ikhafa": GUNNA,
+    "ikhafa_shafawi": GUNNA,
+    "ghunnah": GUNNA,
+    "iqlab": GUNNA,
+    "idgham_ghunnah": GREY,
+    "idgham_wo_ghunnah": GREY,
+    "idgham_shafawi": GREY,
+    "idgham_mutajanisayn": GREY,
+    "idgham_mutaqaribayn": GREY,
+    "ham_wasl": GREY,
+    "laam_shamsiyah": GREY,
+    "slnt": GREY,
+    "tafxim": TAFXIM,
+    "qalaqah": QALQALA,
 }
 TEXT = (26, 26, 26)
 BACKGROUND = (255, 253, 245)
 MARKER = (120, 100, 60)
 
-# afsona (o'zbekcha): rang guruhi → qoidalar
+# afsona (o'zbekcha)
 LEGEND: list[tuple[str, str]] = [
-    ("🔵", "Madd (koʻk: tabiiy → toʻq koʻk: lozim)"),
-    ("🟠", "Gʻunna"),
-    ("🟣", "Ixfo"),
-    ("🟢", "Idgʻom"),
-    ("🩵", "Iqlob"),
-    ("🔴", "Qalqala"),
-    ("⚪", "Oʻqilmaydigan harf (hamzatul-vasl, shamsiy lom)"),
+    ("🟥", "6 harakat choʻzish lozim"),
+    ("🔴", "4–5 harakat choʻzish vojib"),
+    ("🟠", "2, 4, 6 harakat choʻzish joiz"),
+    ("🟡", "2 harakat choʻziladi"),
+    ("🟢", "Ixfo va gʻunna oʻrinlari (2 harakat)"),
+    ("⚪", "Idgʻom oʻrinlari va oʻqilmaydigan harflar"),
+    ("🔵", "Tafxim — yoʻgʻon oʻqiladigan harflar"),
+    ("🩵", "Qalqala — tebratib oʻqiladigan harflar"),
 ]
+
+# Tafxim: quran.com belgilarida yo'q — matndan hisoblanadi
+HEAVY = frozenset("خصضغطقظ")
+RA = "ر"
+FATHA_DAMMA = frozenset("ًٌَُ")  # fatha, fathatan, damma, dammatan
+KASRA = frozenset("ٍِ")
+SUKUN = frozenset("ْۡ")
+SHADDA = "ّ"
+MARKS = frozenset(chr(c) for c in range(0x064B, 0x0660)) | frozenset("ٰۡۢۥۦ۪ۭٓ")
+
+
+def _is_letter(ch: str) -> bool:
+    return "ء" <= ch <= "ي" or ch in "ٱیے"
+
+
+def add_tafxim(chars: list[tuple[str, str | None]]) -> list[tuple[str, str | None]]:
+    """Belgilanmagan yo'g'on harflarga (va ularning harakatlariga) "tafxim" klassini berish.
+
+    - خ ص ض غ ط ق ظ — har doim (qalqala bilan belgilangan ق/ط o'z rangida qoladi);
+    - ر — fatha/damma bilan, yoki sukunli bo'lib oldingi harakat fatha/damma bo'lsa;
+    - "Alloh" lafzidagi lom (لّ + ه) — oldingi harakat fatha/damma bo'lsa yoki gap boshida.
+    Harakatsiz (o'qilmaydigan) harflar oldingi harakatni o'zgartirmaydi.
+    """
+    out = list(chars)
+    n = len(out)
+    # harflar va ularning harakatlari: (boshi, oxiri)
+    letters: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if not _is_letter(out[i][0]):
+            i += 1
+            continue
+        j = i + 1
+        while j < n and out[j][0] in MARKS:
+            j += 1
+        letters.append((i, j))
+        i = j
+    prev_vowel: str | None = None  # None — gap boshi
+    for k, (i, j) in enumerate(letters):
+        ch, cls = out[i]
+        marks = {c for c, _ in out[i + 1 : j]}
+        heavy = ch in HEAVY or (
+            ch == RA and (bool(marks & FATHA_DAMMA) or (bool(marks & SUKUN) and prev_vowel == "fd"))
+        )
+        if ch == "ل" and SHADDA in marks and 0 < k < len(letters) - 1:
+            before, after = out[letters[k - 1][0]][0], out[letters[k + 1][0]][0]
+            if before == "ل" and after == "ه" and prev_vowel in (None, "fd"):
+                heavy = True
+        if heavy and cls is None:
+            for m in range(i, j):
+                if out[m][1] is None:
+                    out[m] = (out[m][0], "tafxim")
+        if marks & FATHA_DAMMA:
+            prev_vowel = "fd"
+        elif marks & KASRA:
+            prev_vowel = "k"
+    return out
+
 
 _TOKEN = re.compile(r"<(/?)([a-z]+)(?:\s+class=([a-z_]+))?[^>]*>")
 ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
@@ -205,7 +277,10 @@ def render(
 
     _fonts(size)
     color_of = COLORS if colored else {}
-    words = [_shape(w, size, color_of) for w in split_words(parse_tajweed(markup))]
+    words = [
+        _shape(w, size, color_of)
+        for w in split_words(add_tafxim(parse_tajweed(markup)) if colored else parse_tajweed(markup))
+    ]
     if number is not None:
         words.append(_marker(number, size))
 
