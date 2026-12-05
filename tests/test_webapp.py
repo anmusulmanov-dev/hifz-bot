@@ -443,3 +443,13 @@ def test_timings_parse():
     }
     hus = timings.parse("Husary_128kbps", 1, [{"verse_key": "1:1", "url": "//mirrors.x/y.mp3", "segments": []}])
     assert hus[1]["audio"] == "https://everyayah.com/data/Husary_128kbps/001001.mp3"
+
+
+@api
+async def test_goto(client):
+    assert (await client.get("/api/goto?q=78:2")).json() == {"page": 582, "ayah_id": 5674}
+    assert (await client.get("/api/goto?q=Naba 3")).json()["ayah_id"] == 5675
+    assert (await client.get("/api/goto?q=50-sahifa")).json() == {"page": 50, "ayah_id": None}
+    assert (await client.get("/api/goto?q=30-pora")).json()["page"] == 582
+    assert (await client.get("/api/goto?q=78:99")).status_code == 404
+    assert (await client.get("/api/goto?q=salom dunyo")).status_code == 400

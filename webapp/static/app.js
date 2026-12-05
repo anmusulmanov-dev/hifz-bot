@@ -18,7 +18,7 @@ const RULE_LEGEND = [
 const legendHTML = () => `<div class="legend">${RULE_LEGEND.map(([v, n]) => `<span><i style="background:var(${v})"></i>${n}</span>`).join("")}</div>`;
 
 let ME = null;
-const prefs = Object.assign({ size: 30, colors: true }, JSON.parse(localStorage.getItem("hifz.prefs") || "{}"));
+const prefs = Object.assign({ size: 30, colors: true, rate: 1 }, JSON.parse(localStorage.getItem("hifz.prefs") || "{}"));
 function savePrefs() { localStorage.setItem("hifz.prefs", JSON.stringify(prefs)); applyPrefs(); }
 function applyPrefs() {
   document.documentElement.style.setProperty("--ar-size", prefs.size + "px");
@@ -99,7 +99,7 @@ function playCurrent() {
   audio.segs = it.segments || null;
   audio.words = [...els].map((el) => el.querySelectorAll(".w"));
   if (audio.onAyah) audio.onAyah(it);
-  player.src = it.audio; player.play().catch(() => toast("Audio ochilmadi"));
+  player.src = it.audio; applyRate(); player.play().catch(() => toast("Audio ochilmadi"));
 }
 player.addEventListener("timeupdate", () => {
   if (!audio.segs || !audio.words.length) return;
@@ -124,7 +124,15 @@ function stopAudio() {
 function showAch(list) {
   (list || []).forEach((a, k) => setTimeout(() => { toast(`🏅 ${a.icon} ${a.title}`, 3500); haptic("medium"); }, k * 3600));
 }
-function playUrl(url) { stopAudio(); player.src = url; player.play().catch(() => toast("Audio ochilmadi")); }
+function playUrl(url) { stopAudio(); player.src = url; applyRate(); player.play().catch(() => toast("Audio ochilmadi")); }
+const RATES = [0.5, 0.75, 1, 1.25, 1.5];
+function applyRate() { player.preservesPitch = true; player.playbackRate = prefs.rate || 1; }
+player.addEventListener("loadedmetadata", applyRate);
+function rateChip() {
+  const b = document.createElement("span"); b.className = "chip"; b.textContent = `${prefs.rate}×`; b.title = "Eshitish tezligi";
+  b.onclick = () => { prefs.rate = RATES[(RATES.indexOf(prefs.rate) + 1) % RATES.length]; savePrefs(); applyRate(); b.textContent = `${prefs.rate}×`; toast(`Tezlik: ${prefs.rate}×`); };
+  return b;
+}
 
 // ── Ovoz yozish va tekshirish ──
 const REC_MAX = 30;
@@ -288,6 +296,8 @@ async function pageToday() {
 // ── Musʼhaf ──
 let mushafPage = +(localStorage.getItem("hifz.page") || 0);
 async function pageMushaf(arg) {
+  let focus = null;
+  if (arg && /^\d+:\d+$/.test(arg)) { const [p, a] = arg.split(":").map(Number); arg = String(p); focus = a; }
   if (arg && arg.startsWith("s")) {
     const s = (await getSurahs()).find((x) => x.id === +arg.slice(1));
     if (s) mushafPage = s.page;
@@ -316,7 +326,12 @@ async function pageMushaf(arg) {
       <button class="btn ghost" data-nav="-1">▶</button></div>
     ${prefs.colors ? `<details class="small" style="margin:4px 0"><summary>Tajvid ranglari</summary>${legendHTML()}</details>` : ""}
     <div id="page">${html}</div>
-    <div class="row" style="margin-top:12px"><button class="btn" data-playpage>▶ Sahifani eshitish</button><button class="btn ghost" data-stop>⏹</button></div>`;
+    <div class="row" style="margin-top:12px"><button class="btn" data-playpage>▶ Sahifani eshitish</button><button class="btn ghost" data-stop>⏹</button><span data-rate></span></div>`;
+  $("[data-rate]").append(rateChip());
+  if (focus) {
+    const el = document.querySelector(`.ayah[data-ayah="${focus}"]`);
+    if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 2500); }
+  }
   view.querySelectorAll("[data-nav]").forEach((b) => (b.onclick = () => go(mushafPage + +b.dataset.nav)));
   $("[data-surahs]").onclick = surahPicker;
   $("[data-playpage]").onclick = () => playList(d.ayahs);
@@ -352,7 +367,9 @@ let SURAHS = null;
 async function getSurahs() { if (!SURAHS) SURAHS = await api("/api/surahs"); return SURAHS; }
 async function surahPicker() {
   const list = await getSurahs();
-  const s = sheet(`<h2>Suralar</h2><input placeholder="Qidirish…" data-q><div class="list" data-l></div>
+  const s = sheet(`<h2>Oʻtish</h2>
+    <form data-goto class="row"><input placeholder="2:255 · Baqara 255 · 50-sahifa · 30-pora" data-gq enterkeyhint="go"><button class="btn">➜</button></form>
+    <h2>Suralar</h2><input placeholder="Sura nomi…" data-q><div class="list" data-l></div>
     <label class="f"><span>Sahifa raqami (1–604)</span><input type="number" min="1" max="604" data-page value="${mushafPage}"></label>`);
   const render = (q) => {
     $("[data-l]", s).innerHTML = list.filter((x) => !q || x.name.toLowerCase().includes(q) || String(x.id) === q)
@@ -360,6 +377,13 @@ async function surahPicker() {
   };
   render("");
   $("[data-q]", s).oninput = (e) => render(e.target.value.trim().toLowerCase());
+  $("[data-goto]", s).onsubmit = async (e) => {
+    e.preventDefault();
+    const q = $("[data-gq]", s).value.trim(); if (!q) return;
+    try { const r = await api(`/api/goto?q=${encodeURIComponent(q)}`); sheet(null); location.hash = r.ayah_id ? `#/mushaf/${r.page}:${r.ayah_id}` : `#/mushaf/${r.page}`; }
+    catch (_) { toast("Tushunmadim. Masalan: 2:255, Baqara 255, 50-sahifa"); }
+  };
+  setTimeout(() => $("[data-gq]", s).focus(), 50);
   $("[data-page]", s).onchange = (e) => { sheet(null); location.hash = `#/mushaf/${e.target.value}`; };
   s.onclick = (e) => { if (e.target.closest("a")) sheet(null); };
 }
@@ -481,6 +505,7 @@ async function pageSettings() {
     <div class="card"><b>Koʻrinish</b>
       <label class="f"><span>Arabcha matn oʻlchami: <b data-sz>${prefs.size}</b>px</span><input type="range" min="20" max="56" value="${prefs.size}" data-size></label>
       <label class="row"><input type="checkbox" style="width:auto" data-colors ${prefs.colors ? "checked" : ""}> Tajvid ranglari</label>
+      <label class="f"><span>Eshitish tezligi</span><select data-rate-sel>${RATES.map((r) => `<option value="${r}" ${r === prefs.rate ? "selected" : ""}>${r}×</option>`).join("")}</select></label>
       <div class="ar" style="text-align:center">${(await api("/api/ayah/6222")).html}</div>
       ${legendHTML()}</div>
     <div class="card"><b>Dars</b>
@@ -501,6 +526,7 @@ async function pageSettings() {
     <div class="small muted center">Matn: Tanzil.net · Tajvid belgilari va tarjima: quran.com · Audio: everyayah.com, mp3quran.net<br>Bot ustozning oʻrnini bosmaydi.</div>`;
   $("[data-size]").oninput = (e) => { prefs.size = +e.target.value; $("[data-sz]").textContent = prefs.size; savePrefs(); };
   $("[data-colors]").onchange = (e) => { prefs.colors = e.target.checked; savePrefs(); };
+  $("[data-rate-sel]").onchange = (e) => { prefs.rate = +e.target.value; savePrefs(); applyRate(); };
   view.querySelectorAll("[data-k]").forEach((el) => (el.onchange = async () => {
     const k = el.dataset.k;
     let v = el.type === "checkbox" ? el.checked : el.value;

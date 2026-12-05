@@ -417,8 +417,36 @@ async def on_info(cb: CallbackQuery, callback_data: Info) -> None:
 
 
 @router.message(Command("sura"))
-async def cmd_sura(message: Message, user: User | None, quran: repo.QuranCache) -> None:
+async def cmd_sura(
+    message: Message,
+    command: CommandObject,
+    bot: Bot,
+    session: AsyncSession,
+    user: User | None,
+    quran: repo.QuranCache,
+) -> None:
+    """/sura — ro'yxat; /sura 2:255, /sura Baqara 255, /sura 50-sahifa, /sura 30-pora — to'g'ridan-to'g'ri."""
     if not await _need_user(message, user):
+        return
+    assert user is not None
+    if command.args:
+        from sqlalchemy import func, select
+
+        from bot.db.models import Ayah
+        from bot.services.navigate import parse_goto
+
+        r = parse_goto(command.args)
+        aid = None
+        if r and r[0] == "ayah":
+            aid = await repo.ayah_id_of(session, r[1], r[2])
+        elif r and r[0] == "page":
+            aid = await session.scalar(select(func.min(Ayah.id)).where(Ayah.page == r[1]))
+        elif r and r[0] == "juz":
+            aid = await session.scalar(select(func.min(Ayah.id)).where(Ayah.juz == r[1]))
+        if aid is None:
+            await message.answer(t("free.goto_usage"))
+            return
+        await show_free(bot, session, quran, message.chat.id, user, aid)
         return
     await message.answer(
         t("free.choose_surah", page=1, pages=ikb.surah_pages_total()),

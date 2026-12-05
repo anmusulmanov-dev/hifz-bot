@@ -148,7 +148,7 @@
     "/bugun — bugungi dars (avval takror, keyin yangi oyatlar)",
     "/takror — faqat takrorlar",
     "/tekshir 2:255 — istalgan oyatni oʻqib tekshirish (takrorga taʼsir qilmaydi)",
-    "/sura — sura va oyatni ochish, eshitish, tekshirish",
+    "/sura — sura tanlash; /sura 2:255, /sura Baqara 255, /sura 50-sahifa — toʻgʻridan-toʻgʻri",
     "/progress — statistika va streak",
     "/sozlamalar — sozlamalar",
     "/guruh_yarat — ustoz sifatida guruh yaratish",
@@ -346,5 +346,6 @@
   "exam.cue_prev": "Oldingi oyat shunday tugaydi: <b>{words} …</b>",
   "exam.cue_start": "Bu — sura boshi.",
   "today.revision": "🔄 Sabqi: {sabqi} oyat · Manzil: {manzil} sahifa",
-  "webapp.open": "📱 Ilovada ochish"
+  "webapp.open": "📱 Ilovada ochish",
+  "free.goto_usage": "Topilmadi. Masalan: <code>/sura 2:255</code>, <code>/sura Baqara 255</code>, <code>/sura 50-sahifa</code>, <code>/sura 30-pora</code>"
 }

@@ -171,3 +171,5 @@ a.btn { display: inline-block; text-decoration: none; text-align: center; }
 .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 13px; }
 .legend span { display: flex; gap: 6px; align-items: flex-start; }
 .legend i { flex: 0 0 14px; height: 14px; border-radius: 50%; margin-top: 2px; }
+
+.ayah.flash { background: color-mix(in srgb, var(--btn) 28%, transparent); transition: background 1s; }

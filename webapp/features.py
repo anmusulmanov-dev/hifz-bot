@@ -361,3 +361,28 @@ async def leaderboard(gid: int, session: Session, user: Me) -> dict[str, Any]:
         raise HTTPException(403, "not member")
     rows = await repo.group_week_rows(session, gid, repo.local_today(user))
     return {"points": hifz.POINTS, "rows": hifz.leaderboard(rows)}
+
+
+# ── Manzilga o'tish: "2:255", "Baqara 255", "50-sahifa", "30-pora" ──
+
+
+@router.get("/api/goto")
+async def goto(q: str, session: Session, user: Me) -> dict[str, Any]:
+    from sqlalchemy import func, select
+
+    from bot.services.navigate import parse_goto
+
+    r = parse_goto(q)
+    if r is None:
+        raise HTTPException(400, "not_understood")
+    kind, a, b = r
+    if kind == "page":
+        return {"page": a, "ayah_id": None}
+    if kind == "juz":
+        page = await session.scalar(select(func.min(Ayah.page)).where(Ayah.juz == a))
+        return {"page": page, "ayah_id": None}
+    aid = await repo.ayah_id_of(session, a, b)
+    if aid is None:
+        raise HTTPException(404, "no_ayah")
+    ayah = await session.get(Ayah, aid)
+    return {"page": ayah.page if ayah else None, "ayah_id": aid}
