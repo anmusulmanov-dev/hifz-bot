@@ -453,3 +453,29 @@ async def test_goto(client):
     assert (await client.get("/api/goto?q=30-pora")).json()["page"] == 582
     assert (await client.get("/api/goto?q=78:99")).status_code == 404
     assert (await client.get("/api/goto?q=salom dunyo")).status_code == 400
+
+
+@api
+async def test_voice_search_and_follow(client):
+    from bot.services import tajweed_client as tc
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/search":
+            return httpx.Response(200, json={"duration_sec": 5, "phonetic": "x", "matches": [
+                {"ayah_id": 5674, "score": 96.0}, {"ayah_id": 5673, "score": 70.0}]})  # fmt: skip
+        words = [{"index": 0, "ayah_id": 5674, "status": "ok", "remarks": []},
+                 {"index": 1, "ayah_id": 5674, "status": "ok", "remarks": []},
+                 {"index": 0, "ayah_id": 5675, "status": "missing", "remarks": []},
+                 {"index": 1, "ayah_id": 5675, "status": "missing", "remarks": []}]  # fmt: skip
+        return httpx.Response(200, json={"ayah_id": 5674, "duration_sec": 5, "score": 50, "words": words})
+
+    tc.set_client(httpx.AsyncClient(base_url="http://tajweed:8000", transport=httpx.MockTransport(handle)))
+    try:
+        files = {"audio": ("l.webm", b"x", "audio/webm")}
+        s = (await client.post("/api/voice/search", files=files)).json()
+        assert s["confident"] is True and s["matches"][0] == {"ayah_id": 5674, "score": 96.0, "page": 582,
+                                                               "title": "Nabaʼ, 2"}  # fmt: skip
+        f = (await client.post("/api/voice/follow", files=files, data={"ayah_from": "5674", "n": "4"})).json()
+        assert f["reached"] == {"ayah_id": 5674, "index": 1} and f["to"] == 5675  # sura oxiridan oshmaydi
+    finally:
+        tc.set_client(None)

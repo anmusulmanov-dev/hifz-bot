@@ -365,8 +365,43 @@ async def _fallback(
 
 
 @router.message(F.voice | F.video_note)
-async def on_voice_without_state(message: Message) -> None:
-    await message.answer(t("recite.no_state"))
+async def on_voice_without_state(
+    message: Message, bot: Bot, session: AsyncSession, user: User | None, quran: repo.QuranCache
+) -> None:
+    """Holatsiz ovozli xabar: qaysi oyat o'qilganini topish (ovoz bo'yicha qidiruv)."""
+    info = _voice_info(message)
+    if user is None or info is None:
+        await message.answer(t("recite.no_state"))
+        return
+    media, duration = info
+    if duration > rc.MAX_VOICE_SEC:
+        await message.answer(t("search.too_long"))
+        return
+    await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+    buf = io.BytesIO()
+    await bot.download(media, destination=buf)
+    try:
+        res = await tc.search(buf.getvalue(), 3)
+    except tc.TajweedRejected as e:
+        await message.answer(t(f"recite.rejected.{e.code}") if e.code in REJECT_CODES else t("recite.no_state"))
+        return
+    except tc.TajweedUnavailable:
+        await message.answer(t("recite.unavailable_free"))
+        return
+    finally:
+        buf.close()
+    matches = [m for m in res["matches"] if m["score"] >= 70]
+    if not matches:
+        await message.answer(t("search.none"))
+        return
+    ayahs = await repo.get_ayahs(session, [m["ayah_id"] for m in matches])
+    rows = []
+    for m in matches:
+        a = ayahs.get(m["ayah_id"])
+        if a is not None:
+            rows.append([(f"📖 {_title(quran, a.surah_id, a.ayah_number)}", Free(action="show", ayah=a.id).pack())])
+    head = t("search.found") if tc.confident(res["matches"]) else t("search.maybe")
+    await message.answer(head, reply_markup=ikb.kb(rows))
 
 
 # ── Natija tugmalari ──

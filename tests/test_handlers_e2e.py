@@ -161,6 +161,16 @@ async def env(monkeypatch):
     def handle(req: httpx.Request) -> httpx.Response:
         if service["down"]:
             raise httpx.ConnectError("refused", request=req)
+        if req.url.path == "/search":
+            service["calls"].append({"search": True})
+            return httpx.Response(
+                200,
+                json={
+                    "duration_sec": 4.0,
+                    "phonetic": "x",
+                    "matches": [{"ayah_id": 5674, "score": 97.0}, {"ayah_id": 1, "score": 60.0}],
+                },
+            )
         if req.url.path == "/health":
             return httpx.Response(200, json={"status": "ok", "model": "tajweed-v2-int8"})
         body = req.content.decode(errors="ignore")
@@ -363,7 +373,8 @@ async def test_free_check_with_voice(env):
         assert (await s.execute(text("select recite_count from daily_log"))).scalar() == 1
     # holat tozalandi: yana ovoz yuborilsa — ko'rsatma
     await send_voice(bot, dp)
-    assert "Qaysi oyatni" in texts(fake)[-1]
+    assert "Bu oyat" in texts(fake)[-1]
+    assert [t for t, _ in fake.last_markup_buttons()] == ["📖 An-Naba, 2"]
 
 
 async def test_review_voice_sets_srs_grade_once(env):
@@ -431,7 +442,8 @@ async def test_info_button_and_voice_without_state(env):
     bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
     await onboarded_user(sm)
     await send_voice(bot, dp)
-    assert "Qaysi oyatni" in texts(fake)[-1]
+    assert "Bu oyat" in texts(fake)[-1]
+    assert [t for t, _ in fake.last_markup_buttons()] == ["📖 An-Naba, 2"]
     await press(bot, dp, "if:gunna")
     ans = [r for r in fake.requests if isinstance(r, AnswerCallbackQuery)][-1]
     assert ans.show_alert and "Gʻunna" in ans.text

@@ -150,3 +150,21 @@ def parse_ref(text: str) -> tuple[int, int] | None:
 
     m = re.match(r"^\s*(\d{1,3})\s*[:\s.\-]\s*(\d{1,3})\s*$", text or "")
     return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def frontier(words: Sequence[dict[str, Any]], miss_penalty: float = 1.5) -> int | None:
+    """Jonli kuzatish: qori qayergacha yetgani — ro'yxatdagi indeks.
+
+    Oxirgi "eshitilgan" so'z ishonchsiz: model o'qilmagan so'zni ham tasodifan topilgan deb belgilashi mumkin.
+    Shuning uchun birinchi eshitilgan so'zdan boshlab: eshitilgan +1, tushib qolgan −1.5; yig'indi eng katta
+    bo'lgan nuqta — chegara (yakka-yakka "eshitilgan" so'zlar uni oldinga sudray olmaydi).
+    """
+    start = next((i for i, w in enumerate(words) if w.get("status") != "missing"), None)
+    if start is None:
+        return None
+    score, best, best_i = 0.0, float("-inf"), start
+    for i in range(start, len(words)):
+        score += 1.0 if words[i].get("status") != "missing" else -miss_penalty
+        if score > best:
+            best, best_i = score, i
+    return best_i

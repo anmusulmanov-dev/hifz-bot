@@ -49,6 +49,7 @@ class Engine:
         import imam  # HF'dan yuklangan rule engine (models/imam.py)
 
         self.imam = imam
+        _patch_imam(imam)
         self._lock = threading.Lock()  # FeatureExtractor thread-safe emas
 
     def hear(self, audio: np.ndarray, riwaya: int = 0) -> Heard:
@@ -95,3 +96,18 @@ def ayah_words(surah: int, ayah: int) -> list[str]:
     from quran_transcript import Aya
 
     return Aya(surah, ayah).get().uthmani.split(" ")
+
+
+def _patch_imam(imam) -> None:  # type: ignore[no-untyped-def]
+    """imam._run'ni chegarali qilish: ixfo tekshiruvida (imam.py, `_run(heard, hs, max(he, hs + 1), 'ں')`)
+    yuqori chegara eshitilgan matn uzunligidan oshib ketishi mumkin — qori oyatni oxirigacha o'qimasa
+    IndexError chiqadi. Boshqa chaqiruvlar allaqachon `min(len(heard), …)` bilan cheklangan."""
+    if getattr(imam._run, "_bounded", False):
+        return
+    orig = imam._run
+
+    def bounded(heard, a, b, c):  # type: ignore[no-untyped-def]
+        return orig(heard, min(a, len(heard)), min(b, len(heard)), c)
+
+    bounded._bounded = True  # type: ignore[attr-defined]
+    imam._run = bounded

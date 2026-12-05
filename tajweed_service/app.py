@@ -32,6 +32,12 @@ async def lifespan(_: FastAPI):
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     state["engine"] = await run_in_threadpool(Engine, threads=int(os.environ.get("TAJWEED_THREADS", "2")))
     state["sem"] = asyncio.Semaphore(CONCURRENCY)
+    try:
+        from tajweed_service.search import Searcher
+
+        state["searcher"] = await run_in_threadpool(Searcher.load)
+    except FileNotFoundError:
+        log.warning("phonetic index missing: /search disabled")
     log.info("model loaded: %s, concurrency=%d", MODEL_NAME, CONCURRENCY)
     yield
     state.clear()
@@ -115,6 +121,36 @@ async def analyze(
         time.perf_counter() - t0,
     )
     return result
+
+
+def _hear_only(engine: Engine, data: bytes) -> tuple[float, str]:
+    try:
+        pcm = audio_mod.decode(data)
+    except audio_mod.AudioError as e:
+        raise bad("audio_invalid") from e
+    duration = len(pcm) / audio_mod.SAMPLE_RATE
+    if duration > MAX_SEC:
+        raise bad("audio_too_long")
+    if audio_mod.is_silent(pcm):
+        raise bad("audio_empty")
+    return duration, engine.hear(pcm, 0).script
+
+
+@app.post("/search")
+async def search(audio: Annotated[UploadFile, File()], limit: Annotated[int, Form()] = 5) -> dict[str, Any]:
+    """Ovoz → qaysi oyat o'qilayotgani (matn berilmaydi)."""
+    data = await audio.read(MAX_UPLOAD + 1)
+    await audio.close()
+    if len(data) > MAX_UPLOAD:
+        raise bad("audio_too_long")
+    searcher = state.get("searcher")
+    if searcher is None:
+        raise HTTPException(503, "index_missing")
+    async with state["sem"]:
+        duration, phonetic = await run_in_threadpool(_hear_only, state["engine"], data)
+    matches = await run_in_threadpool(searcher.search, phonetic, max(1, min(limit, 10)))
+    return {"duration_sec": round(duration, 2), "phonetic": phonetic,
+            "matches": [{"ayah_id": m.ayah_id, "score": m.score} for m in matches]}  # fmt: skip
 
 
 @app.get("/health")

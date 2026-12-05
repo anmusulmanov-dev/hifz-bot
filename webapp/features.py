@@ -386,3 +386,69 @@ async def goto(q: str, session: Session, user: Me) -> dict[str, Any]:
         raise HTTPException(404, "no_ayah")
     ayah = await session.get(Ayah, aid)
     return {"page": ayah.page if ayah else None, "ayah_id": aid}
+
+
+# ── Ovoz bilan qidirish va jonli kuzatish ──
+
+
+async def _audio(audio: UploadFile, limit: int = MAX_AUDIO) -> bytes:
+    data = await audio.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(400, "audio_too_long")
+    return data
+
+
+@router.post("/api/voice/search")
+async def voice_search(session: Session, user: Me, audio: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    from bot.services import tajweed_client as tc
+
+    data = await _audio(audio)
+    try:
+        res = await tc.search(data, 5, audio.filename or "rec.webm")
+    except tc.TajweedRejected as e:
+        raise HTTPException(400, e.code) from e
+    except tc.TajweedUnavailable as e:
+        raise HTTPException(503, "unavailable") from e
+    ids = [m["ayah_id"] for m in res["matches"]]
+    ayahs = await repo.get_ayahs(session, ids)
+    names = quran().surah_names
+    out = [{"ayah_id": m["ayah_id"], "score": m["score"], "page": ayahs[m["ayah_id"]].page,
+            "title": f"{names.get(ayahs[m['ayah_id']].surah_id)}, {ayahs[m['ayah_id']].ayah_number}"}
+           for m in res["matches"] if m["ayah_id"] in ayahs]  # fmt: skip
+    return {"matches": out, "confident": tc.confident(res["matches"]), "duration_sec": res["duration_sec"]}
+
+
+@router.post("/api/voice/follow")
+async def voice_follow(
+    session: Session,
+    user: Me,
+    audio: Annotated[UploadFile, File()],
+    ayah_from: Annotated[int, Form()],
+    n: Annotated[int, Form()] = 4,
+) -> dict[str, Any]:
+    """Jonli kuzatish: ayah_from'dan boshlab o'qilgan ovoz → har so'z holati va qayergacha yetilgani."""
+    from bot.services import recite as rc
+    from bot.services import tajweed_client as tc
+
+    first = await session.get(Ayah, ayah_from)
+    if first is None:
+        raise HTTPException(404, "no ayah")
+    last = min(ayah_from + max(1, min(n, 10)) - 1, ayah_from + quran().surah_counts.get(first.surah_id, 1)
+               - first.ayah_number)  # fmt: skip
+    data = await _audio(audio)
+    try:
+        res = await tc.analyze(data, rc.Segment(ayah_from, ayah_to=last if last > ayah_from else None),
+                               filename=audio.filename or "rec.webm")  # fmt: skip
+    except tc.TajweedRejected as e:
+        raise HTTPException(400, e.code) from e
+    except tc.TajweedUnavailable as e:
+        raise HTTPException(503, "unavailable") from e
+    words = rc.merge_results([res])
+    k = rc.frontier(words)
+    reached = {"ayah_id": words[k]["ayah_id"], "index": words[k]["index"]} if k is not None else None
+    return {
+        "from": ayah_from,
+        "to": last,
+        "reached": reached,
+        "words": [{"ayah_id": w["ayah_id"], "index": w["index"], "status": w.get("status")} for w in words],
+    }

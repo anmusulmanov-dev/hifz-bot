@@ -229,3 +229,16 @@ async def test_client_unavailable(mock_service):
     mock_service(lambda req: httpx.Response(503))
     with pytest.raises(tc.TajweedUnavailable):
         await tc.analyze(b"x", Segment(1))
+
+
+def test_frontier_ignores_stray_hits():
+    from bot.services.recite import frontier
+
+    W = lambda st: {"status": st}  # noqa: E731
+    # bitta so'z tashlandi, keyin o'qish davom etdi (5–6) — chegara oldinga siljiydi;
+    # 10-so'z — uzilishdan keyingi yakka tasodifiy "eshitilgan", chegara emas
+    words = [W("missing"), W("ok"), W("ok"), W("warning"), W("missing"), W("ok"), W("ok"), W("missing"),
+             W("missing"), W("missing"), W("ok"), W("missing")]  # fmt: skip
+    assert frontier(words) == 6
+    assert frontier([W("missing")] * 3) is None
+    assert frontier([W("ok")] * 4) == 3

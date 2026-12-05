@@ -323,10 +323,13 @@ async function pageMushaf(arg) {
   view.innerHTML = `<div class="pager row spread">
       <button class="btn ghost" data-nav="1">◀</button>
       <span class="chip" data-surahs>${mushafPage}-sahifa · ${d.juz}-pora ▾</span>
+      <button class="btn ghost" data-live2 title="Oʻqing — topaman">🎙</button>
       <button class="btn ghost" data-nav="-1">▶</button></div>
     ${prefs.colors ? `<details class="small" style="margin:4px 0"><summary>Tajvid ranglari</summary>${legendHTML()}</details>` : ""}
     <div id="page">${html}</div>
-    <div class="row" style="margin-top:12px"><button class="btn" data-playpage>▶ Sahifani eshitish</button><button class="btn ghost" data-stop>⏹</button><span data-rate></span></div>`;
+    <div class="row" style="margin-top:12px"><button class="btn" data-playpage>▶ Sahifani eshitish</button><button class="btn ghost" data-stop>⏹</button><span data-rate></span><button class="btn" data-live title="Ovoz bilan topish va kuzatish">${live.on ? "⏹" : "🎙"}</button></div>`;
+  $("[data-live]").onclick = () => (live.on ? liveStop() : liveStart());
+  $("[data-live2]").onclick = () => (live.on ? liveStop() : liveStart());
   $("[data-rate]").append(rateChip());
   if (focus) {
     const el = document.querySelector(`.ayah[data-ayah="${focus}"]`);
@@ -563,6 +566,7 @@ async function route() {
   routeSeq += 1;
   sheet(null);
   stopAudio();
+  if (live.on && !location.hash.startsWith("#/mushaf")) liveStop();
   view.innerHTML = `<div class="center muted">Yuklanmoqda…</div>`;
   const [, name = "today", arg] = location.hash.split("/");
   document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === name));
@@ -820,6 +824,108 @@ async function submissionsBlock(el) {
     const comment = ($(`[data-cm="${sid}"]`) || {}).value || "";
     await api(`/api/submissions/${sid}/review`, { body: { grade, comment } }); toast("✅ Baho shogirdga yuborildi"); submissionsBlock(el);
   }));
+}
+
+// ── Jonli rejim: ovoz bilan topish va kuzatish ──
+const live = { on: false, phase: "search", stream: null, rec: null, chunks: [], t0: 0, busy: false, from: null,
+  timer: null, mime: "audio/webm", lastTop: null, same: 0, startIdx: null };
+function liveBar() {
+  let b = $("#livebar");
+  if (!b) { b = document.createElement("div"); b.id = "livebar"; b.className = "livebar"; document.body.append(b); }
+  return b;
+}
+function liveStatus(text) { const b = liveBar(); b.hidden = !live.on; b.innerHTML = `<span class="dot"></span><span>${text}</span><button class="btn err" data-livestop>⏹</button>`; $("[data-livestop]", b).onclick = liveStop; }
+function liveUI() {
+  const btn = $("[data-live]");
+  if (btn) btn.textContent = live.on ? "⏹" : "🎙";
+  if (!live.on) { const b = $("#livebar"); if (b) b.hidden = true; }
+}
+async function liveStart() {
+  if (!canRecord()) { toast("Bu qurilmada ilova ichida ovoz yozib boʻlmaydi — botga ovozli xabar yuboring"); return; }
+  try { live.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (_) { toast("Mikrofonga ruxsat berilmadi"); return; }
+  stopAudio();
+  Object.assign(live, { on: true, phase: "search", from: null, lastTop: null, same: 0, startIdx: null });
+  liveRestart();
+  live.timer = setInterval(liveTick, 2000);
+  liveStatus("🎙 Istalgan joydan oʻqing — topaman…"); liveUI();
+}
+function liveRestart() {
+  if (live.rec && live.rec.state !== "inactive") { live.rec.ondataavailable = null; try { live.rec.stop(); } catch (_) { /* */ } }
+  live.chunks = []; live.t0 = Date.now();
+  const rec = new MediaRecorder(live.stream);
+  live.mime = rec.mimeType || "audio/webm";
+  rec.ondataavailable = (e) => { if (e.data.size) live.chunks.push(e.data); };
+  rec.start(1000); live.rec = rec;
+}
+function liveStop() {
+  live.on = false; clearInterval(live.timer);
+  try { if (live.rec && live.rec.state !== "inactive") live.rec.stop(); } catch (_) { /* */ }
+  if (live.stream) live.stream.getTracks().forEach((tr) => tr.stop());
+  document.querySelectorAll(".w.live").forEach((w) => w.classList.remove("live"));
+  liveUI();
+}
+function goToAyah(page, aid) {
+  if (mushafPage === page && document.querySelector(`.ayah[data-ayah="${aid}"]`)) {
+    document.querySelector(`.ayah[data-ayah="${aid}"]`).scrollIntoView({ block: "center", behavior: "smooth" });
+  } else location.hash = `#/mushaf/${page}:${aid}`;
+}
+function livePaint(r) {
+  document.querySelectorAll(".w.live").forEach((w) => w.classList.remove("live"));
+  const firstHeard = r.words.find((w) => w.status !== "missing");
+  if (!firstHeard) return;
+  let started = false;
+  for (const w of r.words) {
+    if (w.ayah_id === firstHeard.ayah_id && w.index === firstHeard.index) started = true;
+    if (!started) continue;
+    if (r.reached && (w.ayah_id > r.reached.ayah_id || (w.ayah_id === r.reached.ayah_id && w.index > r.reached.index))) break;
+    const el = document.querySelectorAll(`.ayah[data-ayah="${w.ayah_id}"] .w`)[w.index];
+    if (!el) continue;
+    el.classList.remove("lv-ok", "lv-warning", "lv-error", "lv-missing");
+    el.classList.add(`lv-${w.status}`);
+  }
+  if (r.reached) {
+    const el = document.querySelectorAll(`.ayah[data-ayah="${r.reached.ayah_id}"] .w`)[r.reached.index];
+    if (el) { el.classList.add("live"); el.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  }
+}
+async function liveTick() {
+  if (!live.on || live.busy || !live.chunks.length) return;
+  const sec = (Date.now() - live.t0) / 1000;
+  if (live.phase === "search" && sec < 3) return;
+  live.busy = true;
+  const fd = new FormData();
+  fd.append("audio", new Blob(live.chunks, { type: live.mime }), live.mime.includes("mp4") ? "live.m4a" : "live.webm");
+  try {
+    if (live.phase === "search") {
+      const r = await api("/api/voice/search", { body: fd });
+      const top = r.matches[0];
+      if (top) { live.same = live.lastTop === top.ayah_id ? live.same + 1 : 1; live.lastTop = top.ayah_id; }
+      if (top && (r.confident || (live.same >= 2 && top.score >= 80))) {
+        live.phase = "follow"; live.from = top.ayah_id; liveRestart();
+        haptic("medium"); liveStatus(`📖 ${esc(top.title)} — davom eting`); goToAyah(top.page, top.ayah_id);
+      } else {
+        liveStatus(top ? `🔎 Ehtimol: ${esc(top.title)}…` : "🔎 Tinglayapman…");
+        if (sec > 24) liveRestart();
+      }
+    } else {
+      fd.append("ayah_from", live.from); fd.append("n", "4");
+      const r = await api("/api/voice/follow", { body: fd });
+      livePaint(r);
+      if (r.reached) {
+        const ayahWords = r.words.filter((w) => w.ayah_id === r.reached.ayah_id);
+        const atEnd = ayahWords.length && r.reached.index >= ayahWords[ayahWords.length - 1].index;
+        // oyna oxiriga yetdi yoki ovoz uzayib ketdi — keyingi joydan qayta boshlaymiz
+        if (sec > 18 || (atEnd && r.reached.ayah_id === r.to)) {
+          live.from = atEnd ? r.reached.ayah_id + 1 : r.reached.ayah_id; liveRestart();
+          const next = document.querySelector(`.ayah[data-ayah="${live.from}"]`);
+          if (!next) { try { const g = await api(`/api/ayah/${live.from}`); goToAyah(g.page, g.id); } catch (_) { /* */ } }
+        }
+      } else if (sec > 24) liveRestart();
+    }
+  } catch (e) {
+    if (e.detail === "audio_too_long") liveRestart();
+    else if (e.detail === "unavailable") { liveStatus("⚠️ Tekshiruv vaqtincha ishlamayapti"); }
+  } finally { live.busy = false; }
 }
 PAGES.revision = pageRevision;
 PAGES.exam = pageExam;

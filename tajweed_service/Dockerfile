@@ -15,6 +15,10 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install -r /app/tajweed_servi
 COPY scripts/download_model.py /app/scripts/download_model.py
 RUN python /app/scripts/download_model.py --dest /app/tajweed_service/models
 
+# Ovoz bo'yicha qidirish indeksi (6236 oyatning fonetik yozuvi) — faqat search.py o'zgarsa qayta yasaladi
+COPY tajweed_service/__init__.py tajweed_service/quran_meta.py tajweed_service/search.py /app/tajweed_service/
+RUN python -m tajweed_service.search build
+
 COPY tajweed_service /app/tajweed_service
 COPY scripts /app/scripts
 

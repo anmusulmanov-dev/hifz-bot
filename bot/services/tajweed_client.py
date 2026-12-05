@@ -75,3 +75,27 @@ async def health() -> bool:
         return r.status_code == 200 and r.json().get("status") == "ok"
     except (httpx.HTTPError, ValueError):
         return False
+
+
+async def search(audio: bytes, limit: int = 5, filename: str = "voice.ogg") -> dict[str, Any]:
+    """Ovoz → eng mos oyatlar: {"matches": [{"ayah_id", "score"}], "duration_sec", "phonetic"}."""
+    try:
+        r = await client().post("/search", data={"limit": str(limit)}, files={"audio": (filename, audio, "audio/ogg")})
+    except httpx.HTTPError as e:
+        raise TajweedUnavailable(str(e)) from e
+    if r.status_code == 400:
+        try:
+            code = str(r.json().get("detail", "audio_invalid"))
+        except ValueError:
+            code = "audio_invalid"
+        raise TajweedRejected(code)
+    if r.status_code >= 400:
+        raise TajweedUnavailable(f"HTTP {r.status_code}")
+    return r.json()
+
+
+def confident(matches: list[dict[str, Any]], min_score: float = 85.0, margin: float = 6.0) -> bool:
+    """Birinchi natija yetarlicha aniq va ikkinchisidan ajralib turadimi."""
+    if not matches or matches[0]["score"] < min_score:
+        return False
+    return len(matches) == 1 or matches[0]["score"] - matches[1]["score"] >= margin

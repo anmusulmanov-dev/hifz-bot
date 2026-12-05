@@ -159,6 +159,7 @@
     "<b>Qanday ishlaydi:</b> yangi oyatni eshitib, takror audiosi bilan yodlang va «✅ Yodladim» bosing. Bot uni ertaga, keyin 3, 7 kundan soʻng va hokazo oraliqlarda takrorlatadi. Takrorda oyat boshi koʻrsatiladi — davomini yoddan ayting va oʻzingizni baholang.",
     "",
     "<b>Ovozli tekshiruv:</b> 🎙 tugmasini bosing va oyatni ovozli xabar qilib yuboring. Bot soʻzma-soʻz koʻrsatadi: ✅ toʻgʻri · ⚠️ ehtimoliy tajvid xatosi · ❌ aniq xato yoki tushib qolgan soʻz. Takrorda natija avtomatik baho boʻladi.",
+    "<b>Oyatni ovoz bilan topish:</b> botga istalgan joydan 5–10 soniya oʻqib ovozli xabar yuboring — bot qaysi sura va oyat ekanini topadi.",
     "",
     "<b>Tajvid ranglari</b> (rasmda):",
     "{legend}",
@@ -347,5 +348,9 @@
   "exam.cue_start": "Bu — sura boshi.",
   "today.revision": "🔄 Sabqi: {sabqi} oyat · Manzil: {manzil} sahifa",
   "webapp.open": "📱 Ilovada ochish",
-  "free.goto_usage": "Topilmadi. Masalan: <code>/sura 2:255</code>, <code>/sura Baqara 255</code>, <code>/sura 50-sahifa</code>, <code>/sura 30-pora</code>"
+  "free.goto_usage": "Topilmadi. Masalan: <code>/sura 2:255</code>, <code>/sura Baqara 255</code>, <code>/sura 50-sahifa</code>, <code>/sura 30-pora</code>",
+  "search.found": "🔎 Bu oyat:",
+  "search.maybe": "🔎 Ehtimol, quyidagilardan biri:",
+  "search.none": "🔎 Oyatni topa olmadim. Aniqroq va kamida 5–8 soniya oʻqing. Tekshirish uchun: /tekshir 2:255",
+  "search.too_long": "🔎 Qidirish uchun 30 soniyagacha oʻqing."
 }
