@@ -108,3 +108,46 @@ def build(path: Path = INDEX_PATH) -> None:
 
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "build":
     build()
+
+
+def locate(
+    searcher: Searcher, heard: str, candidates: list[int], span: int | None = None
+) -> tuple[int, int, float] | None:
+    """Iborani berilgan oyatlar ketma-ketligi ichida joylashtirish → (boshlanish oyati, tugash oyati, ball).
+
+    Faqat `candidates` (Mus'haf tartibida, kursordan keyingi oyatlar) ko'riladi — o'xshash oyatlar (mutashobihot)
+    uzoqda bo'lsa ham chalg'itmaydi. Teng ballda oldingi oyat afzal (qori tartib bilan o'qiydi).
+    """
+    q = simplify(heard)
+    if len(q) < 4 or not candidates:
+        return None
+    best: tuple[float, int, int] | None = None
+    for i in range(len(candidates)):
+        if span is not None:
+            ids = candidates[i : i + span]
+        else:  # qisqa oyatlar: iboraga sig'adigan darajada ko'p oyat olinadi (matn ≥ 1.4 × ibora)
+            ids, size = [], 0
+            for a in candidates[i:]:
+                ids.append(a)
+                size += len(searcher.text[searcher.pos[a]]) if a in searcher.pos else 0
+                if size >= len(q) * 1.4 + 10:
+                    break
+        texts = [searcher.text[searcher.pos[a]] for a in ids if a in searcher.pos]
+        if not texts:
+            continue
+        joined = "".join(texts)
+        al = fuzz.partial_ratio_alignment(q, joined)
+        if al is None:
+            continue
+        starts, off = [], 0
+        for tx in texts:
+            starts.append(off)
+            off += len(tx)
+        s_k = max(j for j, st in enumerate(starts) if st <= al.dest_start)
+        e_k = max(j for j, st in enumerate(starts) if st < max(al.dest_end, al.dest_start + 1))
+        score = al.score - 0.5 * i  # uzoqdagi nomzodga kichik jarima: tartib saqlansin
+        if best is None or score > best[0]:
+            best = (score, ids[s_k], ids[e_k])
+    if best is None:
+        return None
+    return best[1], best[2], round(best[0], 1)

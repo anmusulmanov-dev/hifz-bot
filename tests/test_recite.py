@@ -242,3 +242,23 @@ def test_frontier_ignores_stray_hits():
     assert frontier(words) == 6
     assert frontier([W("missing")] * 3) is None
     assert frontier([W("ok")] * 4) == 3
+
+
+@pytest.mark.parametrize(
+    "s,exp",
+    [("67", (67, None, None)), ("67:1-10", (67, 1, 10)), ("2:255", (2, 255, 255)), ("2 255", (2, 255, 255)),
+     ("78:3 - 5", (78, 3, 5)), ("78:5-3", None), ("abc", None), ("", None)],
+)  # fmt: skip
+def test_parse_check(s, exp):
+    assert rc.parse_check(s) == exp
+
+
+async def test_client_long(mock_service):
+    calls = mock_service(lambda req: httpx.Response(200, json={"score": 90, "words": [], "chunks": 3}))
+    res = await tc.analyze_long(b"OggS", 5673, 5712)
+    assert res["chunks"] == 3 and calls[0].url.path == "/analyze_long"
+    body = calls[0].content.decode(errors="ignore")
+    assert 'name="ayah_id"\r\n\r\n5673' in body and 'name="ayah_to"\r\n\r\n5712' in body
+    mock_service(lambda req: httpx.Response(400, json={"detail": "audio_too_long"}))
+    with pytest.raises(tc.TajweedRejected):
+        await tc.analyze_long(b"x", 1, 7)

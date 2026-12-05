@@ -123,6 +123,81 @@ async def analyze(
     return result
 
 
+MAX_LONG_SEC = 15 * 60
+MAX_LONG_UPLOAD = 24 * 1024 * 1024
+MAX_LONG_AYAHS = 300
+
+
+def _analyze_long(engine: Engine, data: bytes, groups: list[tuple[int, list[str]]], riwaya: int) -> dict[str, Any]:
+    from tajweed_service.long import analyze_long
+
+    try:
+        pcm = audio_mod.decode(data, timeout=120)
+    except audio_mod.AudioError as e:
+        raise bad("audio_invalid") from e
+    duration = len(pcm) / audio_mod.SAMPLE_RATE
+    if duration > MAX_LONG_SEC:
+        raise bad("audio_too_long")
+    if audio_mod.is_silent(pcm):
+        raise bad("audio_empty")
+
+    def chunk(heard, words):  # type: ignore[no-untyped-def]
+        return build_result(engine.judge(words, heard, riwaya), ayah_id=0, part_index=None,
+                            duration_sec=0, phonetic="")["words"]  # fmt: skip
+
+    searcher = state.get("searcher")
+    if searcher is None:
+        raise HTTPException(503, "index_missing")
+    from tajweed_service.search import locate
+
+    def hear(part):  # type: ignore[no-untyped-def]
+        if audio_mod.is_silent(part, min_sec=1.0):
+            raise ValueError("silent")
+        heard = engine.hear(part, riwaya)
+        if not heard.script:
+            raise ValueError("empty")
+        return heard
+
+    res = analyze_long(pcm, groups, chunk, hear, lambda h, c: locate(searcher, h, c))
+    res["duration_sec"] = round(duration, 2)
+    return res
+
+
+@app.post("/analyze_long")
+async def analyze_long_ep(
+    audio: Annotated[UploadFile, File()],
+    ayah_id: Annotated[int, Form()],
+    ayah_to: Annotated[int, Form()],
+    riwaya: Annotated[int, Form()] = 0,
+) -> dict[str, Any]:
+    """Bir necha oyat yoki butun sura (15 daqiqagacha) — bitta yozuv."""
+    if riwaya != 0:
+        raise bad("riwaya_unsupported")
+    try:
+        ayah_key(ayah_id)
+        ayah_key(ayah_to)
+        if not ayah_id <= ayah_to < ayah_id + MAX_LONG_AYAHS:
+            raise ValueError(ayah_to)
+        groups = await run_in_threadpool(_load_words, ayah_id, ayah_to)
+    except ValueError as e:
+        raise bad("unknown_ayah") from e
+    data = await audio.read(MAX_LONG_UPLOAD + 1)
+    await audio.close()
+    if len(data) > MAX_LONG_UPLOAD:
+        raise bad("audio_too_long")
+    t0 = time.perf_counter()
+    async with state["sem"]:
+        res = await run_in_threadpool(_analyze_long, state["engine"], data, groups, 0)
+    del data
+    statuses = [w["status"] for w in res["words"]]
+    from tajweed_service.parse import score as score_fn
+
+    res.update({"ayah_id": ayah_id, "ayah_to": ayah_to, "part_index": None, "score": score_fn(statuses)})
+    log.info("analyze_long %s-%s dur=%.0fs chunks=%s score=%s took=%.1fs", ayah_id, ayah_to, res["duration_sec"],
+             res["chunks"], res["score"], time.perf_counter() - t0)  # fmt: skip
+    return res
+
+
 def _hear_only(engine: Engine, data: bytes) -> tuple[float, str]:
     try:
         pcm = audio_mod.decode(data)

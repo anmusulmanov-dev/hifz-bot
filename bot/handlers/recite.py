@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 router = Router(name="recite")
 
 GRADE_ICON = {"good": "✅", "hard": "🤏", "fail": "❌"}
-MAX_RANGE = 10  # tajvid servisi bir so'rovda ko'pi bilan 10 oyatni qabul qiladi
+MAX_RANGE = 10  # /analyze bir so'rovda ko'pi bilan 10 oyat; ko'prog'i — /analyze_long
 _busy: set[int] = set()  # bir foydalanuvchidan bir vaqtda faqat 1 ta tahlil (bitta bot jarayoni)
 
 
@@ -76,11 +76,9 @@ async def begin(
     ayah_ids: list[int] | None = None,
 ) -> None:
     """ayah_ids — bir nechta (ketma-ket bo'lmagan) oyat, har biri alohida ovoz bilan (🎯 Mashq).
-    Diapazon tajvid servisi chegarasidan (10 oyat) katta bo'lsa — darhol oyatma-oyat so'raladi."""
+    Diapazon (butun sura ham) — bitta ovozli xabar; uzun bo'lsa uzun tekshiruvga yuboriladi."""
     if ayah_ids:
         segments = [rc.Segment(a) for a in ayah_ids]
-    elif ayah_to and ayah_to - ayah_id + 1 > MAX_RANGE:
-        segments = [rc.Segment(a) for a in range(ayah_id, ayah_to + 1)]
     else:
         segments = [rc.Segment(ayah_id, ayah_to if ayah_to and ayah_to > ayah_id else None)]
     await state.set_state(ReciteState.waiting)
@@ -145,15 +143,21 @@ async def cmd_check(
 ) -> None:
     if not await _need_user(message, user):
         return
-    ref = rc.parse_ref(command.args or "")
+    ref = rc.parse_check(command.args or "")
     if ref is None:
         await message.answer(t("free.tekshir_usage"))
         return
-    aid = await repo.ayah_id_of(session, *ref)
+    s, a, b = ref
+    count = quran.surah_counts.get(s, 0)
+    a, b = a or 1, b or count
+    if not count or b > count:
+        await message.answer(t("free.not_found"))
+        return
+    aid = await repo.ayah_id_of(session, s, a)
     if aid is None:
         await message.answer(t("free.not_found"))
         return
-    await begin(bot, session, quran, state, message.chat.id, "f", aid)
+    await begin(bot, session, quran, state, message.chat.id, "f", aid, aid + (b - a) if b > a else None)
 
 
 # ── Ovozli xabar ──
@@ -183,18 +187,11 @@ async def on_voice(
         await message.answer(t("recite.no_state"))
         return
     seg = segments[i]
-
-    if duration > rc.MAX_VOICE_SEC:
-        ayahs = await repo.get_ayahs(session, [seg.ayah_id])
-        split = rc.split_segment(seg, lambda aid: ayahs[aid].parts if aid in ayahs else None)
-        if not split:
-            await message.answer(t("recite.too_long"))
-            return
-        segments[i : i + 1] = split
-        data["segments"] = [s.to_dict() for s in segments]
-        await state.update_data(recite=data)
-        await message.answer(t("recite.too_long_split"))
-        await _prompt(bot, session, quran, message.chat.id, segments[i], i, len(segments))
+    whole = seg.word_start is None and seg.word_end is None
+    # uzun yozuv yoki 10 oyatdan ko'p — uzun tekshiruv: iboralar oyatlarga joylashtiriladi, tashlangan oyat topiladi
+    long = whole and (duration > rc.MAX_VOICE_SEC or (seg.ayah_to or seg.ayah_id) - seg.ayah_id + 1 > MAX_RANGE)
+    if duration > (rc.MAX_LONG_SEC if whole else rc.MAX_VOICE_SEC):
+        await message.answer(t("recite.too_long"))
         return
 
     if user.id in _busy:
@@ -202,12 +199,16 @@ async def on_voice(
         return
     _busy.add(user.id)
     try:
-        status = await message.answer(t("recite.checking"))
+        text = t("recite.checking_long", min=max(1, round(duration / 60))) if long else t("recite.checking")
+        status = await message.answer(text)
         await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
         buf = io.BytesIO()  # ovoz faqat xotirada: diskka yozilmaydi
         await bot.download(media, destination=buf)
         try:
-            result = await tc.analyze(buf.getvalue(), seg)
+            if long:
+                result = await tc.analyze_long(buf.getvalue(), seg.ayah_id, seg.ayah_to or seg.ayah_id)
+            else:
+                result = await tc.analyze(buf.getvalue(), seg)
         except tc.TajweedRejected as e:
             await status.edit_text(
                 t(f"recite.rejected.{e.code}") if e.code in REJECT_CODES else t("recite.rejected.audio_invalid")

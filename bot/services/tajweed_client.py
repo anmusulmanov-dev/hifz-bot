@@ -69,6 +69,27 @@ async def analyze(audio: bytes, seg: Segment, filename: str = "voice.ogg") -> di
     return r.json()
 
 
+async def analyze_long(audio: bytes, ayah_id: int, ayah_to: int, filename: str = "voice.ogg") -> dict[str, Any]:
+    """Bir necha oyat yoki butun sura — bitta uzun yozuv (15 daqiqagacha). Javob /analyze bilan bir xil shaklda."""
+    data = {"ayah_id": str(ayah_id), "ayah_to": str(ayah_to), "riwaya": "0"}
+    try:
+        r = await client().post("/analyze_long", data=data, files={"audio": (filename, audio, "audio/ogg")},
+                                timeout=httpx.Timeout(360.0))  # fmt: skip
+    except httpx.HTTPError as e:
+        log.warning("tajweed service unreachable: %s", e)
+        raise TajweedUnavailable(str(e)) from e
+    if r.status_code == 400:
+        try:
+            code = str(r.json().get("detail", "audio_invalid"))
+        except ValueError:
+            code = "audio_invalid"
+        raise TajweedRejected(code)
+    if r.status_code >= 400:
+        log.warning("tajweed service error %s: %s", r.status_code, r.text[:200])
+        raise TajweedUnavailable(f"HTTP {r.status_code}")
+    return r.json()
+
+
 async def health() -> bool:
     try:
         r = await client().get("/health", timeout=5)

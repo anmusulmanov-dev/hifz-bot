@@ -15,7 +15,8 @@ from bot.i18n import t
 from bot.services import srs
 from bot.texts.tajweed_uz import remark_text
 
-MAX_VOICE_SEC = 30
+MAX_VOICE_SEC = 30  # bundan uzun ovoz — uzun tekshiruv (/analyze_long)
+MAX_LONG_SEC = 15 * 60
 ICONS = {"ok": "✅", "warning": "⚠️", "error": "❌", "missing": "❌"}
 WEIGHT = {"ok": 1.0, "warning": 0.5, "error": 0.0, "missing": 0.0}
 
@@ -150,6 +151,21 @@ def parse_ref(text: str) -> tuple[int, int] | None:
 
     m = re.match(r"^\s*(\d{1,3})\s*[:\s.\-]\s*(\d{1,3})\s*$", text or "")
     return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def parse_check(text: str) -> tuple[int, int | None, int | None] | None:
+    """/tekshir argumenti: '67' → (67, None, None) butun sura; '67:1-10' → (67, 1, 10); '2:255' → (2, 255, 255)."""
+    import re
+
+    m = re.match(r"^\s*(\d{1,3})\s*(?:[:\s.]\s*(\d{1,3})\s*(?:[-–]\s*(\d{1,3}))?)?\s*$", text or "")
+    if not m:
+        return None
+    s, a, b = int(m.group(1)), m.group(2), m.group(3)
+    if a is None:
+        return s, None, None
+    a_i = int(a)
+    b_i = int(b) if b is not None else a_i
+    return (s, a_i, b_i) if b_i >= a_i else None
 
 
 def frontier(words: Sequence[dict[str, Any]], miss_penalty: float = 1.5) -> int | None:

@@ -177,6 +177,15 @@ async def env(monkeypatch):
         fields = dict(re.findall(r'name="(\w+)"\r\n\r\n([^\r]*)\r\n', body))
         service["calls"].append(fields)
         aid = int(fields["ayah_id"])
+        if req.url.path == "/analyze_long":
+            fields["long"] = "1"
+            words = [
+                {"index": i, "ayah_id": a, "text": f"w{i}",
+                 "status": "missing" if a in service.get("skip", ()) else service["status"], "remarks": []}
+                for a in range(aid, int(fields["ayah_to"]) + 1) for i in range(3)
+            ]  # fmt: skip
+            return httpx.Response(200, json={"ayah_id": aid, "ayah_to": int(fields["ayah_to"]), "duration_sec": 95.0,
+                                             "score": 80, "chunks": 4, "words": words})  # fmt: skip
         ws, we = int(fields.get("word_start", 0)), int(fields.get("word_end", 3))
         words = [
             {"index": i, "ayah_id": aid, "text": f"w{i}", "status": service["status"], "remarks": []}
@@ -399,23 +408,38 @@ async def test_review_voice_sets_srs_grade_once(env):
     assert "takrorlar tugadi" in texts(fake)[-1]
 
 
-async def test_long_voice_is_split_into_parts(env):
+async def test_long_voice_goes_to_long_check(env):
     bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
     await onboarded_user(sm)
     await send_text(bot, dp, "/tekshir 78:2")
-    await send_voice(bot, dp, duration=45)
-    joined = "\n".join(texts(fake)[-2:])
-    assert "30 soniyadan uzun" in joined and "1/2-boʻlak" in joined and "عَمَّ يَتَسَآءَلُونَ" in joined
-    assert env.service["calls"] == []  # uzun ovoz servisga yuborilmadi
-    await send_voice(bot, dp)
-    assert "1/2-boʻlak qabul qilindi" in "\n".join(texts(fake)[-2:])
-    await send_voice(bot, dp)
+    await send_voice(bot, dp, duration=45)  # 30 s dan uzun — bo'laklarga bo'linmaydi, uzun tekshiruvga ketadi
     final = texts(fake)[-1]
     assert final.startswith("📖 An-Naba, 2 · Natija: <b>100/100</b>") and final.count("✅") == 3
-    calls = env.service["calls"]
-    assert [(c["word_start"], c["word_end"], c["part_index"]) for c in calls] == [("0", "2", "0"), ("2", "3", "1")]
-    async with sm() as s:
-        assert (await s.execute(text("select count(*) from recitation_attempts"))).scalar() == 2
+    assert [(c["long"], c["ayah_id"], c["ayah_to"]) for c in env.service["calls"]] == [("1", "5674", "5674")]
+    await send_text(bot, dp, "/tekshir 78:2")
+    await send_voice(bot, dp, duration=16 * 60)
+    assert "15 daqiqadan uzun" in texts(fake)[-1] and len(env.service["calls"]) == 1
+
+
+async def test_tekshir_whole_surah_and_range(env):
+    bot, dp, fake, sm = env.bot, env.dp, env.fake, env.sm
+    await onboarded_user(sm)
+    env.service["skip"] = {5674}
+    await send_text(bot, dp, "/tekshir 78")
+    assert "An-Naba, 1–3" in texts(fake)[-1] and "15 daqiqagacha" in texts(fake)[-1]
+    await send_voice(bot, dp, duration=95)
+    assert "Uzun oʻqish tekshirilmoqda" in "\n".join(texts(fake)[-3:])
+    final = texts(fake)[-1]
+    assert final.startswith("📖 An-Naba, 1 – 3") and "3 ta soʻz tushib qolgan" in final
+    assert (env.service["calls"][-1]["ayah_id"], env.service["calls"][-1]["ayah_to"]) == ("5673", "5675")
+    async with sm() as s:  # har oyat uchun alohida urinish
+        assert (await s.execute(text("select count(*) from recitation_attempts"))).scalar() == 3
+    # qisqa diapazon va qisqa ovoz — oddiy tekshiruv
+    await send_text(bot, dp, "/tekshir 78:2-3")
+    await send_voice(bot, dp, duration=20)
+    assert "long" not in env.service["calls"][-1] and env.service["calls"][-1]["ayah_to"] == "5675"
+    await send_text(bot, dp, "/tekshir 78:2-9")
+    assert "topilmadi" in texts(fake)[-1].lower() or "yoʻq" in texts(fake)[-1].lower()
 
 
 async def test_service_down_falls_back_to_manual(env):

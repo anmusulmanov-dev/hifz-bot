@@ -185,3 +185,10 @@ a.btn { display: inline-block; text-decoration: none; text-align: center; }
 .livebar[hidden] { display: none; }
 .livebar span:nth-child(2) { flex: 1; }
 .livebar .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--err); animation: pulse 1s infinite; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.seg .chip { cursor: pointer; }
+[data-range] { align-items: center; gap: 6px; margin: 4px 0 8px; }
+[data-range] input { padding: 4px 6px; border-radius: 8px; border: 1px solid var(--hint, #999); background: transparent; color: inherit; }
+details.ayres { border-top: 1px solid rgba(127, 127, 127, .2); padding: 6px 0; }
+details.ayres summary { cursor: pointer; display: flex; gap: 8px; align-items: center; }
+[data-range][hidden], [data-parts][hidden] { display: none; }

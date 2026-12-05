@@ -185,7 +185,7 @@
   "recite.btn_next": "➡️ Keyingisi",
   "review.btn_recite": "🎙 Oʻqib yuboring",
   "link.btn_recite": "🎙 Hammasini birga oʻqish",
-  "recite.prompt": "🎙 <b>{title}</b>\nOyatni yoddan oʻqib, <b>ovozli xabar</b> yuboring (30 soniyagacha).",
+  "recite.prompt": "🎙 <b>{title}</b>\nYoddan oʻqib, <b>ovozli xabar</b> yuboring (bitta xabarda 15 daqiqagacha).",
   "recite.prompt_part": [
     "🎙 <b>{title}</b> — {i}/{n}-boʻlak:",
     "",
@@ -198,8 +198,7 @@
     "",
     "Shu oyatni ovozli xabar qilib yuboring."
   ],
-  "recite.too_long_split": "⏱ Ovoz 30 soniyadan uzun. Boʻlaklab oʻqing — har birini alohida yuboring.",
-  "recite.too_long": "⏱ Ovoz 30 soniyadan uzun. Qisqaroq qilib qayta yuboring.",
+  "recite.too_long": "⏱ Ovoz 15 daqiqadan uzun. Ikkiga boʻlib, alohida tekshiring.",
   "recite.checking": "🔎 Tekshirilmoqda…",
   "recite.unavailable": "⚠️ Tekshiruv vaqtincha ishlamayapti. Oʻzingizni qoʻlda baholang:",
   "recite.unavailable_free": "⚠️ Tekshiruv vaqtincha ishlamayapti. Birozdan soʻng qayta urinib koʻring.",
@@ -222,7 +221,7 @@
   "grade.good": "Bildim",
   "grade.hard": "Qiynaldim",
   "grade.fail": "Adashdim",
-  "free.tekshir_usage": "Foydalanish: <code>/tekshir 2:255</code> (sura:oyat)",
+  "free.tekshir_usage": "Foydalanish:\n<code>/tekshir 2:255</code> — bitta oyat\n<code>/tekshir 67:1-10</code> — bir necha oyat\n<code>/tekshir 67</code> — butun sura",
   "free.not_found": "Bunday oyat yoʻq. Masalan: <code>/tekshir 112:1</code>",
   "free.ayah_ask": "<b>{surah}</b> ({count} oyat). Oyat raqamini yozing:",
   "free.btn_listen": "🔊 Eshitish",
@@ -352,5 +351,6 @@
   "search.found": "🔎 Bu oyat:",
   "search.maybe": "🔎 Ehtimol, quyidagilardan biri:",
   "search.none": "🔎 Oyatni topa olmadim. Aniqroq va kamida 5–8 soniya oʻqing. Tekshirish uchun: /tekshir 2:255",
-  "search.too_long": "🔎 Qidirish uchun 30 soniyagacha oʻqing."
+  "search.too_long": "🔎 Qidirish uchun 30 soniyagacha oʻqing.",
+  "recite.checking_long": "🔎 Uzun oʻqish tekshirilmoqda… ({min} daqiqa ovoz, bir-ikki daqiqa olishi mumkin)"
 }

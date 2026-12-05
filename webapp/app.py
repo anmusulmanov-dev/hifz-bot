@@ -39,6 +39,7 @@ log = logging.getLogger("webapp")
 STATIC = Path(__file__).parent / "static"
 FONTS = Path(__file__).resolve().parents[1] / "bot" / "assets" / "fonts"
 MAX_AUDIO = 10 * 1024 * 1024
+MAX_LONG_AUDIO = 24 * 1024 * 1024  # 15 daqiqagacha (Safari m4a ham sig'adi)
 
 state: dict[str, Any] = {}
 _busy: set[int] = set()
@@ -414,6 +415,78 @@ async def recite(
         "graded": graded,
         "achievements": await features.achievements_json(session, user),
         "can_share": bool(await repo.teachers_of(session, user.id)),
+    }
+
+
+@app.post("/api/recite_long")
+async def recite_long(
+    session: Session,
+    user: Me,
+    audio: Annotated[UploadFile, File()],
+    ayah_id: Annotated[int, Form()],
+    to_number: Annotated[int, Form()] = 0,
+    whole: Annotated[bool, Form()] = False,
+) -> dict[str, Any]:
+    """Bir necha oyat (ayah_id dan shu suradagi to_number-oyatgacha; 0 — sura oxirigacha) yoki butun sura (whole) —
+    bitta yozuv, 15 daqiqagacha. Natija oyatma-oyat."""
+    a = await session.get(Ayah, ayah_id)
+    if a is None:
+        raise HTTPException(404, "no ayah")
+    count = quran().surah_counts.get(a.surah_id, a.ayah_number)
+    first_n = 1 if whole else a.ayah_number
+    last_n = count if whole or to_number <= 0 else min(max(to_number, first_n), count)
+    first_id = ayah_id - (a.ayah_number - first_n)
+    last_id = first_id + (last_n - first_n)
+    data = await audio.read(MAX_LONG_AUDIO + 1)
+    if len(data) > MAX_LONG_AUDIO:
+        raise HTTPException(400, "audio_too_long")
+    if user.id in _busy:
+        raise HTTPException(429, "busy")
+    _busy.add(user.id)
+    try:
+        try:
+            result = await tc.analyze_long(data, first_id, last_id, filename=audio.filename or "rec.webm")
+        except tc.TajweedRejected as e:
+            raise HTTPException(400, e.code) from e
+        except tc.TajweedUnavailable as e:
+            raise HTTPException(503, "unavailable") from e
+    finally:
+        _busy.discard(user.id)
+        del data
+    day = repo.local_today(user)
+    await repo.save_attempt(session, user, result, None, day)
+    words = rc.merge_results([result])
+    summary = rc.summarize(words)
+    ayahs = await repo.get_ayahs(session, list(range(first_id, last_id + 1)))
+    by: dict[int, list[dict[str, Any]]] = {}
+    for w in words:
+        by.setdefault(int(w["ayah_id"]), []).append(w)
+    out = []
+    for aid in range(first_id, last_id + 1):
+        ay = ayahs.get(aid)
+        if ay is None:
+            continue
+        ws = by.get(aid, [])
+        out.append({
+            "id": aid, "surah": ay.surah_id, "number": ay.ayah_number, "score": rc.summarize(ws).score if ws else 0,
+            "words": [{"index": w["index"],
+                       "text": ay.words[w["index"]] if 0 <= w["index"] < len(ay.words) else w.get("text", ""),
+                       "status": w.get("status", "ok"),
+                       "remarks": [remark_text(r) for r in (w.get("remarks") or [])]} for w in ws],
+        })  # fmt: skip
+    return {
+        "score": summary.score,
+        "warnings": summary.warnings,
+        "errors": summary.errors,
+        "missing": summary.missing,
+        "duration_sec": result.get("duration_sec", 0),
+        "surah_name": quran().surah_names.get(a.surah_id, str(a.surah_id)),
+        "ayahs": out,
+        "rules": [
+            {"rule": r, "name": RULE_NAMES.get(r, r), "explain": explain(r)}
+            for r in rc.top_rules(summary.rule_errors, 4)
+        ],  # fmt: skip
+        "achievements": await features.achievements_json(session, user),
     }
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import time
 from typing import ClassVar
 
@@ -477,5 +478,35 @@ async def test_voice_search_and_follow(client):
                                                                "title": "Nabaʼ, 2"}  # fmt: skip
         f = (await client.post("/api/voice/follow", files=files, data={"ayah_from": "5674", "n": "4"})).json()
         assert f["reached"] == {"ayah_id": 5674, "index": 1} and f["to"] == 5675  # sura oxiridan oshmaydi
+    finally:
+        tc.set_client(None)
+
+
+async def test_recite_long_whole_surah(client):
+    from bot.services import tajweed_client as tc
+
+    seen = {}
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        body = req.content.decode(errors="ignore")
+        seen["path"] = req.url.path
+        seen["fields"] = dict(re.findall(r'name="(\w+)"\r\n\r\n([^\r]*)\r\n', body))
+        a, b = int(seen["fields"]["ayah_id"]), int(seen["fields"]["ayah_to"])
+        words = [{"index": i, "ayah_id": x, "status": "missing" if x == 5674 else "ok", "remarks": []}
+                 for x in range(a, b + 1) for i in range(2)]  # fmt: skip
+        return httpx.Response(200, json={"ayah_id": a, "duration_sec": 70.0, "score": 66, "chunks": 3, "words": words})
+
+    tc.set_client(httpx.AsyncClient(base_url="http://tajweed:8000", transport=httpx.MockTransport(handle)))
+    try:
+        files = {"audio": ("l.webm", b"x", "audio/webm")}
+        r = (await client.post("/api/recite_long", files=files, data={"ayah_id": "5674", "whole": "true"})).json()
+        assert seen["path"] == "/analyze_long"
+        assert (seen["fields"]["ayah_id"], seen["fields"]["ayah_to"]) == ("5673", "5675")
+        assert [(x["number"], x["score"]) for x in r["ayahs"]] == [(1, 100), (2, 0), (3, 100)]
+        assert r["missing"] == 2 and r["surah_name"] == "Nabaʼ" and r["duration_sec"] == 70.0
+        # shu oyatdan N-oyatgacha (sura oxiridan oshmaydi)
+        r = (await client.post("/api/recite_long", files=files, data={"ayah_id": "5674", "to_number": "9"})).json()
+        assert (seen["fields"]["ayah_id"], seen["fields"]["ayah_to"]) == ("5674", "5675")
+        assert [x["number"] for x in r["ayahs"]] == [2, 3]
     finally:
         tc.set_client(None)

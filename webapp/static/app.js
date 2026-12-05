@@ -136,9 +136,12 @@ function rateChip() {
 
 // ── Ovoz yozish va tekshirish ──
 const REC_MAX = 30;
+const REC_MAX_LONG = 15 * 60; // bir necha oyat / butun sura
 function canRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
 
-async function recordAndCheck(container, a, { part = null, review = false, onDone = null } = {}) {
+function mmss(sec) { return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
+
+async function recordAndCheck(container, a, { part = null, review = false, onDone = null, long = null } = {}) {
   if (!canRecord()) {
     container.innerHTML = `<div class="card small">Bu qurilmada ilova ichida ovoz yozib boʻlmaydi. Botga oyatni <b>ovozli xabar</b> qilib yuboring: <code>/tekshir ${a.surah}:${a.number}</code></div>`;
     return;
@@ -152,13 +155,17 @@ async function recordAndCheck(container, a, { part = null, review = false, onDon
   const chunks = [];
   let sec = 0;
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  container.innerHTML = `<div class="card rec"><span class="dot"></span><span>Oʻqing… <b class="t">0</b>/${REC_MAX} s</span><button class="btn" data-stop>⏹ Tugatish</button></div>`;
-  const timer = setInterval(() => { sec += 1; $(".t", container).textContent = sec; if (sec >= REC_MAX) rec.stop(); }, 1000);
+  const max = long ? REC_MAX_LONG : REC_MAX;
+  const fmt = long ? mmss : (x) => x;
+  container.innerHTML = `<div class="card rec"><span class="dot"></span><span>Oʻqing… <b class="t">${fmt(0)}</b> / ${long ? mmss(max) : max + " s"}</span><button class="btn" data-stop>⏹ Tugatish</button></div>`;
+  const timer = setInterval(() => { sec += 1; $(".t", container).textContent = fmt(sec); if (sec >= max) rec.stop(); }, 1000);
   $("[data-stop]", container).onclick = () => rec.state === "recording" && rec.stop();
   rec.onstop = async () => {
     clearInterval(timer); stream.getTracks().forEach((t) => t.stop());
     if (sec < 1) { container.innerHTML = ""; toast("Juda qisqa"); return; }
-    container.innerHTML = `<div class="card muted">🔎 Tekshirilmoqda…</div>`;
+    container.innerHTML = long
+      ? `<div class="card muted">🔎 Tekshirilmoqda… ${sec > 90 ? "uzun oʻqish — bir-ikki daqiqa kuting" : ""}</div>`
+      : `<div class="card muted">🔎 Tekshirilmoqda…</div>`;
     const type = rec.mimeType || "audio/webm";
     const blob = new Blob(chunks, { type });
     const fname = type.includes("mp4") ? "rec.m4a" : "rec.webm";
@@ -167,7 +174,16 @@ async function recordAndCheck(container, a, { part = null, review = false, onDon
     fd.append("ayah_id", a.id);
     if (part) { fd.append("word_start", part[0]); fd.append("word_end", part[1]); fd.append("part_index", part[2]); }
     if (review) fd.append("review", "true");
+    if (long) { fd.append("to_number", long.to || 0); if (long.whole) fd.append("whole", "true"); }
     try {
+      if (long) {
+        const res = await api("/api/recite_long", { body: fd });
+        container.innerHTML = longResultHTML(res);
+        showAch(res.achievements);
+        haptic(res.score >= 90 ? "light" : "medium");
+        if (onDone) onDone(res);
+        return;
+      }
       const res = await api("/api/recite", { body: fd });
       container.innerHTML = resultHTML(a, res, part);
       showAch(res.achievements);
@@ -187,7 +203,7 @@ async function recordAndCheck(container, a, { part = null, review = false, onDon
     } catch (e) {
       const msg = {
         audio_empty: "🔇 Ovoz eshitilmadi. Jimroq joyda, telefonni yaqinroq tutib qayta urinib koʻring.",
-        audio_too_long: "⏱ 30 soniyadan uzun. Boʻlaklab oʻqing.",
+        audio_too_long: long ? "⏱ Yozuv juda uzun (15 daqiqagacha)." : "⏱ 30 soniyadan uzun. Boʻlaklab oʻqing yoki «Bir necha oyat» rejimini tanlang.",
         audio_invalid: "Audioni oʻqib boʻlmadi.",
         unavailable: "⚠️ Tekshiruv vaqtincha ishlamayapti.",
         busy: "⏳ Oldingi tekshiruv tugamadi.",
@@ -219,19 +235,61 @@ function resultHTML(a, res, part) {
     <div class="small muted">Avtomatik tekshiruv xato qilishi mumkin — shubhali joyni qori audiosi bilan solishtiring.</div>
   </div>`;
 }
+function longResultHTML(res) {
+  const rows = res.ayahs.map((ay) => {
+    const by = new Map(ay.words.map((w) => [w.index, w]));
+    const n = Math.max(ay.words.length, ...ay.words.map((w) => w.index + 1));
+    const ws = [];
+    for (let k = 0; k < n; k += 1) { const w = by.get(k) || { status: "missing", text: "" }; ws.push(`<span class="w s-${w.status}">${esc(w.text)}</span>`); }
+    const notes = ay.words.filter((w) => w.remarks.length && w.status !== "ok")
+      .map((w) => `<li><span class="ar" style="font-size:1.1em">${esc(w.text)}</span> — ${w.remarks.map(esc).join("; ")}</li>`);
+    const allMissing = ay.words.every((w) => w.status === "missing");
+    const tag = allMissing ? `<span class="chip">▫️ oʻqilmadi</span>` : `<span class="small muted">${ay.score}/100</span>`;
+    return `<details class="ayres"${allMissing || ay.score < 90 ? " open" : ""}><summary><b>${ay.number}</b>-oyat ${tag}</summary>
+      <div class="ar">${ws.join(" ")}</div>${notes.length ? `<ul class="remarks small">${notes.join("")}</ul>` : ""}</details>`;
+  });
+  const skipped = res.ayahs.filter((ay) => ay.words.every((w) => w.status === "missing")).map((ay) => ay.number);
+  const rules = res.rules.map((r) => `<span class="chip" data-explain="${esc(r.explain)}">ℹ️ ${esc(r.name)}</span>`).join("");
+  const hifz = [res.missing && `${res.missing} ta soʻz tushib qolgan`, res.errors && `${res.errors} ta aniq xato`].filter(Boolean).join(", ") || "xato yoʻq";
+  const first = res.ayahs[0], last = res.ayahs[res.ayahs.length - 1];
+  return `<div class="card res">
+    <div class="small muted">${esc(res.surah_name)}, ${first.number}–${last.number} · ${mmss(Math.round(res.duration_sec))}</div>
+    <div class="row spread"><span class="score">${res.score}/100</span><span class="small muted">Tajvid: ${res.warnings} · Hifz: ${hifz}</span></div>
+    ${skipped.length ? `<div class="small">⚠️ Oʻqilmagan oyatlar: <b>${skipped.join(", ")}</b></div>` : ""}
+    ${rows.join("")}
+    ${rules ? `<div>${rules}</div>` : ""}
+    <div class="small muted">Avtomatik tekshiruv xato qilishi mumkin — shubhali joyni qori audiosi bilan solishtiring.</div>
+  </div>`;
+}
 document.addEventListener("click", (e) => { const c = e.target.closest("[data-explain]"); if (c) toast(c.dataset.explain, 6000); });
 
 function checkBlock(a, opts = {}) {
   const parts = a.parts && a.parts.length > 1 ? a.parts : null;
-  const chips = parts ? `<div class="small muted">Uzun oyat — boʻlaklab oʻqing:</div><div>${parts.map((p, i) => `<span class="chip" data-part="${i}">${i + 1}-boʻlak</span>`).join("")}</div>` : "";
+  const chips = parts ? `<div data-parts><div class="small muted">Uzun oyat — boʻlaklab oʻqing:</div><div>${parts.map((p, i) => `<span class="chip" data-part="${i}">${i + 1}-boʻlak</span>`).join("")}</div></div>` : "";
+  // tekshiruv hajmi: bitta oyat / shu oyatdan N-oyatgacha / butun sura (takror va imtihonda — faqat bitta oyat)
+  const modes = !opts.review && !opts.onDone;
+  const modeHTML = modes ? `<div class="seg" data-modes><span class="chip on" data-mode="one">1 oyat</span><span class="chip" data-mode="range">Bir necha oyat</span><span class="chip" data-mode="surah">Butun sura</span></div>
+    <div class="row small" data-range hidden>${a.number}-oyatdan <input type="number" inputmode="numeric" min="${a.number}" value="${a.number + 4}" style="width:5em"> -oyatgacha</div>` : "";
   const wrap = document.createElement("div");
-  wrap.innerHTML = `${chips}<button class="btn wide" data-rec>🎙 Oʻqib tekshirish</button><div data-out></div>`;
-  let part = null;
+  wrap.innerHTML = `${modeHTML}${chips}<button class="btn wide" data-rec>🎙 Oʻqib tekshirish</button><div data-out></div>`;
+  let part = null, mode = "one";
+  wrap.querySelectorAll("[data-mode]").forEach((c) => (c.onclick = () => {
+    wrap.querySelectorAll("[data-mode]").forEach((x) => x.classList.remove("on")); c.classList.add("on");
+    mode = c.dataset.mode;
+    $("[data-range]", wrap).hidden = mode !== "range";
+    const ps = $("[data-parts]", wrap); if (ps) ps.hidden = mode !== "one";
+    $("[data-rec]", wrap).textContent = { one: "🎙 Oʻqib tekshirish", range: "🎙 Oyatlarni oʻqib tekshirish", surah: "🎙 Surani oʻqib tekshirish" }[mode];
+  }));
   wrap.querySelectorAll("[data-part]").forEach((c) => (c.onclick = () => {
     wrap.querySelectorAll("[data-part]").forEach((x) => x.classList.remove("on")); c.classList.add("on");
     const i = +c.dataset.part; part = [parts[i][0], parts[i][1], i];
   }));
-  $("[data-rec]", wrap).onclick = () => recordAndCheck($("[data-out]", wrap), a, Object.assign({ part }, opts));
+  $("[data-rec]", wrap).onclick = () => {
+    let long = null;
+    if (mode === "range") long = { to: Math.max(a.number, +$("[data-range] input", wrap).value || a.number) };
+    else if (mode === "surah") long = { whole: true };
+    recordAndCheck($("[data-out]", wrap), a, Object.assign({ part: long ? null : part, long }, opts));
+  };
   return wrap;
 }
 
